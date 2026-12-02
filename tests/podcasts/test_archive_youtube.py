@@ -557,6 +557,38 @@ def test_youtube_broadcast_download_live_ended_is_not_ready(mocker, tmp_path):
     with pytest.raises(EpisodeNotReady, match='live event has ended'):
         manager.episode_download('foo', str(tmp_path / 'ep'))
 
+class MockYoutubeBotCheckError():
+    # The apostrophe is U+2019 and the urls are padded with double spaces, as production emits them
+    def extract_info(self, *args, **kwargs):
+        raise DownloadError('ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. This helps protect our community.  See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ  for how to manually pass cookies.')
+
+@contextmanager
+def mock_youtube_bot_check_error(_options):
+    yield MockYoutubeBotCheckError()
+
+class MockYoutubeAgeGateError():
+    def extract_info(self, *args, **kwargs):
+        raise DownloadError('ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.')
+
+@contextmanager
+def mock_youtube_age_gate_error(_options):
+    yield MockYoutubeAgeGateError()
+
+def test_youtube_broadcast_download_bot_check_is_not_ready(mocker, tmp_path):
+    # A flagged vpn exit is transient: defer to a later sync, which may leave through another exit
+    manager = youtube_manager(mocker)
+    mocker.patch('hathor.podcast.archive.YoutubeDL', side_effect=mock_youtube_bot_check_error)
+    with pytest.raises(EpisodeNotReady, match='not a bot'):
+        manager.episode_download('foo', str(tmp_path / 'ep'))
+
+def test_youtube_broadcast_download_age_gate_is_a_failure(mocker, tmp_path):
+    # Retrying does not get past the age gate, so it must keep failing the run
+    manager = youtube_manager(mocker)
+    mocker.patch('hathor.podcast.archive.YoutubeDL', side_effect=mock_youtube_age_gate_error)
+    with pytest.raises(HathorException, match='confirm your age') as error:
+        manager.episode_download('foo', str(tmp_path / 'ep'))
+    assert not isinstance(error.value, EpisodeNotReady)
+
 class MockYoutubePostprocessingError():
     def extract_info(self, *args, **kwargs):
         raise DownloadError('ERROR: Postprocessing: Error opening input files: Invalid data found')
