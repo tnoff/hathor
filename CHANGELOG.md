@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.1] - 2026-12-03
+
+### Changed
+
+- A YouTube download that fails with "Sign in to confirm you're not a bot" is now skipped with a warning and retried on the next sync instead of failing the whole sync job. The check is tied to the egress VPN exit, not the video, so a later run on another exit usually gets past it. The age gate ("Sign in to confirm your age") still fails the run, since retrying cannot help.
+
 ## [2.16.0] - 2026-11-27
 
 ### Changed

@@ -1,1 +1,0 @@
-A YouTube download that fails with "Sign in to confirm you're not a bot" is now skipped with a warning and retried on the next sync instead of failing the whole sync job. The check is tied to the egress VPN exit, not the video, so a later run on another exit usually gets past it. The age gate ("Sign in to confirm your age") still fails the run, since retrying cannot help.
