@@ -550,7 +550,8 @@ Two probes run the same checks, so a difference between them points at where the
   `hathor-server` Service. A pod cannot reach the public url (ingress-nginx requires PROXY protocol and
   kube-proxy bypasses the load balancer), so this covers the server and the volume but not the front door.
 - **From GitHub** (`.github/workflows/smoke-public.yml`, every 15 minutes) uses the public url, so it
-  also covers DNS, the TLS certificate, the load balancer and the ingress. Its `HATHOR_TOKEN` and
+  also covers DNS, the TLS certificate, the load balancer and the ingress. It is started by a `workflow_dispatch` from the `smoke-public-dispatch` CronJob in the cluster (docker-apps `monitoring/public-probe-dispatcher`), because GitHub runs `schedule:` triggers only a few times a day (tnoff/docker-apps#1773); the workflow's own `schedule:` is a backup. If the dispatcher stops, `Public Probe Dispatch Stale` fires in `#smoke-tests`.
+  Its `HATHOR_TOKEN` and
   `DISCORD_SMOKE_WEBHOOK_URL` secrets are written by tnoff/terraform (`infra/repos.tf`), and a failure
   posts to `#smoke-tests`.
 
