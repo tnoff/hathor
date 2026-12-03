@@ -37,6 +37,13 @@ YOUTUBE_NOT_READY_MESSAGES = (
     'premiere will begin',
 )
 
+# yt-dlp error (folded, see fold_ytdlp_message) for a download youtube refused because the
+# egress ip looks automated. It is a property of the ip and session, not of the video, and a
+# later sync that leaves through a different vpn exit usually gets past it, so the episode
+# is deferred like one that is not ready. The age gate ("confirm your age") is not matched:
+# that is the video, and retrying does not help.
+YOUTUBE_BOT_CHECK_MESSAGE = "sign in to confirm you're not a bot"
+
 TWITCH_OAUTH_URL = 'https://id.twitch.tv/oauth2/token'
 TWITCH_API_URL = 'https://api.twitch.tv/helix'
 TWITCH_REQUEST_TIMEOUT = 30
@@ -308,6 +315,14 @@ def verify_title_filters(filters: list[str], title: str) -> bool:
             valid = False
             break
     return valid
+
+def fold_ytdlp_message(message: str) -> str:
+    '''
+    Lowercase a yt-dlp error and normalise what youtube varies, so a substring match does
+    not depend on it. Production emits the typographic apostrophe (U+2019), not the ASCII
+    one, and pads appended urls with double spaces.
+    '''
+    return ' '.join(message.replace('\u2019', "'").lower().split())
 
 class ArchiveInterface():
     '''
@@ -632,8 +647,12 @@ class YoutubeManager(ArchiveInterface):
                 file_path = Path(data['requested_downloads'][0]['filepath'])
                 return file_path, file_path.stat().st_size
         except DownloadError as e:
-            if any(message in str(e).lower() for message in YOUTUBE_NOT_READY_MESSAGES):
+            folded = fold_ytdlp_message(str(e))
+            if any(message in folded for message in YOUTUBE_NOT_READY_MESSAGES):
                 self.logger.info(f'Deferring {download_url}: yt-dlp reports it is not ready: {str(e)}')
+                raise EpisodeNotReady(f'Episode not ready for download: {download_url}, {str(e)}') from e
+            if YOUTUBE_BOT_CHECK_MESSAGE in folded:
+                self.logger.warning(f'Deferring {download_url}: youtube bot check, a later sync may get through: {str(e)}')
                 raise EpisodeNotReady(f'Episode not ready for download: {download_url}, {str(e)}') from e
             if 'Postprocessing' in str(e):
                 remove_ytdlp_intermediates(output_prefix, self.logger)
