@@ -67,6 +67,7 @@ hathor:
   datetime_output_format: "%Y-%m-%d"
   plugins_directory: /plugins   # optional, load plugins from here instead of hathor/plugins/
   youtube_skip_shorts: true
+  proxy: http://hathor-vpn:8888   # optional, see Egressing Through a VPN
   ytdlp_options:
     sleep_requests: 1
     sleep_interval: 2
@@ -612,13 +613,34 @@ docker run --rm \
 
 ### Egressing Through a VPN
 
-Syncing a youtube archive makes two kinds of outbound call: the yt-dlp media
-fetch, and a YouTube Data API call that defers episodes still live or still
-processing. Setting a yt-dlp proxy would only cover the first, so the simplest
-complete option is to put the whole container inside a VPN container's network
-namespace.
+There are two ways to send hathor's traffic through a VPN. Pick by what has to go through it.
 
-With [gluetun](https://github.com/qdm12/gluetun) and a WireGuard key:
+#### The `proxy` setting
+
+`proxy` sends only the traffic that a site might block by IP through a proxy, and leaves everything else
+on the normal route:
+
+| Through the proxy | Direct |
+|---|---|
+| rss feeds, rss episode media, podcast artwork, the youtube shorts check, yt-dlp (youtube and twitch media) | the YouTube Data API, the twitch API, the database, OTLP telemetry |
+
+```yaml
+hathor:
+  proxy: http://hathor-vpn:8888
+```
+
+Any proxy `requests` and yt-dlp understand will do, and a `proxy` inside `ytdlp_options` still wins for
+yt-dlp. The proxy url is masked by `dump-config` and in logs when it carries a `user:password@`. This
+suits a deployment where the VPN is its own container or pod: [gluetun](https://github.com/qdm12/gluetun)
+has an HTTP proxy built in (`HTTPPROXY=on`, listening on 8888), so a VPN container can be shared by whatever
+needs it, and hathor itself holds no tunnel, so it keeps working, and keeps reaching its other services,
+when the VPN is down. Only the downloads fail then.
+
+#### Putting the whole container in the VPN
+
+A proxy cannot cover what is not an http request. If the YouTube Data API call that defers episodes still
+live or still processing must leave through the VPN too, the simplest complete option is to put the whole
+container inside a VPN container's network namespace, with gluetun and a WireGuard key:
 
 ```yaml
 services:
