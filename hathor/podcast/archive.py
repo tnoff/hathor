@@ -15,8 +15,9 @@ from requests import RequestException, get, head, post
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
-from hathor.exc import EpisodeNotReady, FunctionUndefined, HathorException
+from hathor.exc import EpisodeNotReady, FunctionUndefined, HathorException, InsufficientSpace
 from hathor import utils
+from hathor.podcast.sizing import ensure_fits, ytdlp_download_checked
 
 feed_logger = getLogger(__name__)
 
@@ -186,6 +187,12 @@ def curl_download(episode_url: str, output_path: Path) -> int:
     chunk_size = 16 * 1024
     # The podcast directory may not exist yet, or may have been removed since the last sync
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # The size is known before the body is read, so an episode that cannot fit is never started
+    try:
+        ensure_fits(None if track_download_size else download_size, output_path.parent)
+    except InsufficientSpace:
+        req.close()
+        raise
     with open(str(output_path), 'wb') as file_output:
         for chunk in req.iter_content(chunk_size=chunk_size):
             file_output.write(chunk)
@@ -643,7 +650,7 @@ class YoutubeManager(ArchiveInterface):
         }
         try:
             with YoutubeDL(options) as yt:
-                data = yt.extract_info(download_url, download=True)
+                data = ytdlp_download_checked(yt, download_url, Path(output_prefix).parent, self.logger)
                 file_path = Path(data['requested_downloads'][0]['filepath'])
                 return file_path, file_path.stat().st_size
         except DownloadError as e:
@@ -818,7 +825,7 @@ class TwitchManager(ArchiveInterface):
         }
         try:
             with YoutubeDL(options) as yt:
-                data = yt.extract_info(download_url, download=True)
+                data = ytdlp_download_checked(yt, download_url, Path(output_prefix).parent, self.logger)
                 file_path = Path(data['requested_downloads'][0]['filepath'])
                 return file_path, file_path.stat().st_size
         except DownloadError as e:

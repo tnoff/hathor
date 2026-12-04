@@ -27,7 +27,7 @@ from hathor.database.tables import PodcastEpisode, PodcastTitleFilter
 from hathor import feeds
 from hathor import telemetry
 from hathor.telemetry import TRACER
-from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, SyncFailure
+from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, InsufficientSpace, SyncFailure
 from hathor.podcast.archive import ARCHIVE_TYPES, VALID_ARCHIVE_KEYS
 from hathor import utils
 
@@ -931,6 +931,11 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                                               attributes={'episode_id': episode.id, 'archive_type': podcast.archive_type}):
                 output_path, download_size = manager.episode_download(episode.download_url,
                                                                       episode_path_prefix)
+        except InsufficientSpace as error:
+            # Warning, not debug like a broadcast that is merely not ready: it is retried on every
+            # sync, and nothing else says the disk is why the episode never arrives
+            self.logger.warning(f'Deferring episode {episode.id} of podcast {podcast.id} ({podcast.name}): {str(error)}')
+            return None
         except EpisodeNotReady as error:
             self.logger.debug(f'Skipping episode: {episode.id}, not ready for download: {str(error)}')
             return None

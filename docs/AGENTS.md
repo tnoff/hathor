@@ -4,6 +4,12 @@ This file provides guidance to AI coding agents working in this repository. It d
 
 For setup, test, and lint commands see [DEVELOPMENT.md](DEVELOPMENT.md). For user-facing usage (CLI, config schema, Docker, archive types) see [README.md](README.md).
 
+## Every change ships a changelog fragment, and a code change bumps `VERSION`
+
+Add `changelog.d/<short-slug>.md` to the PR: one paragraph in the past tense about what changed for someone running hathor (what they will see, not which functions moved). On release the workflow folds the fragments into `CHANGELOG.md` and deletes them, so never edit `CHANGELOG.md` by hand and never put two changes in one fragment.
+
+Also bump `VERSION` (the single source of truth; `pyproject.toml` reads it) in the same PR when the change touches `hathor/`, `hathor_smoke/`, `Dockerfile` or dependencies: a patch for a `fix:`, a minor for a `feat:`. Merging a bump to `main` is what cuts the release. A change that ships nothing (docs, tests, CI) gets a fragment and no bump, and waits for the next release to be folded in. Renovate branches named `renovate/dev-*` get both from CI, so do not add them by hand. A PR without a fragment, or a code change without a bump, is not finished. See [DEVELOPMENT.md](DEVELOPMENT.md#releasing).
+
 ## Architecture
 
 ### Core Components
@@ -32,6 +38,8 @@ Archive backends behind `ArchiveInterface`. Three implementations:
 
   Listing reads the channel's uploads playlist via `playlistItems.list` (1 quota unit a call, against `search.list`'s 100) at `YOUTUBE_PAGE_SIZE` a page. Paging stops early on `YOUTUBE_KNOWN_STREAK_STOP` consecutive videos from the `known_urls` the client passes down, unless the client also passes `backfill` — a podcast under its `max_allowed` needs the episodes sitting *under* the known ones, which a walk that stops on them can never reach, so the streak is ignored and `max_results` (sized to the gap) ends the walk instead. Capped at `YOUTUBE_MAX_PAGES` either way. All calls go through `_execute`, which asks the google client for `YOUTUBE_NUM_RETRIES` retries (it backs off on 429/5xx/rate-limit 403s) and turns a spent quota into a `HathorException`
 - `TwitchManager` — downloads past broadcasts (VODs) from a Twitch channel via the Helix API, authenticated with a client-credentials app token from `twitch_client_id`/`twitch_client_secret`. Live streams are skipped and picked up on a later sync once Twitch has finished processing the VOD.
+
+**Size checks (`hathor/podcast/sizing.py`).** A download is measured before it starts, and `InsufficientSpace` (a subclass of `EpisodeNotReady`, so every caller that defers a not-ready episode defers this too) is raised when the peak will not fit in the free space of the directory it writes to. `curl_download` compares `content-length` before reading the body (closing the response, writing nothing); no header means no check. `YoutubeManager` and `TwitchManager` go through `ytdlp_download_checked`: `extract_info(download=False)` resolves the formats, `estimate_ytdlp_peak` sums `requested_formats` (`filesize`, else `filesize_approx`, else `tbr * 1000 / 8 * duration`; a merge counts twice since yt-dlp keeps each stream and the output on disk; any stream with no size means no estimate, never a partial sum), then `process_ie_result(info, download=True)` downloads exactly what was resolved. `_episode_download_one` logs `InsufficientSpace` at **warning** while an ordinary not-ready episode stays at debug: it is retried on every sync, and nothing else says a full disk is why an episode never arrives. A new download path should go through `ensure_fits`. The estimate is logged next to the real size (`Downloaded N bytes, estimated peak was M bytes`) so scratch space can be sized from real runs. Not done: picking a smaller format when the best one does not fit; the episode is deferred instead.
 
 `ARCHIVE_TYPES` dict maps string keys (`'rss'`, `'youtube'`, `'twitch'`) to classes. `HathorClient._archive_manager()` instantiates the right one.
 
