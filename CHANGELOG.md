@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.18.0] - 2026-12-04
+
+### Changed
+
+- Added a `proxy` setting (`hathor.proxy`, for example `http://hathor-vpn:8888`) that sends rss feeds, rss episode media, podcast artwork, the youtube shorts check and yt-dlp through a proxy, while the YouTube Data API, the twitch API and everything else stay on the normal route. This lets a VPN run in its own container instead of wrapping hathor's whole network. A `proxy` inside `ytdlp_options` still wins for yt-dlp, and a proxy url with a `user:password@` is masked by `dump-config`.
+
 ## [2.17.0] - 2026-12-04
 
 ### Changed
