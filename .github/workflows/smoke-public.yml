@@ -43,7 +43,7 @@ concurrency:
 jobs:
   probe:
     name: Probe tyler-north.com
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -54,7 +54,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.13'
+          python-version: '3.15'
 
       - name: Install
         run: pip install --quiet .
