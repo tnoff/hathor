@@ -12,7 +12,7 @@ from requests.exceptions import ChunkedEncodingError
 from yt_dlp.utils import DownloadError
 
 from hathor.client import HathorClient
-from hathor.exc import EpisodeNotReady, HathorException, FunctionUndefined
+from hathor.exc import EpisodeNotReady, HathorException, FunctionUndefined, InsufficientSpace
 from hathor.podcast.archive import ArchiveInterface, RSSManager, TwitchManager
 from hathor.podcast.archive import RSS_FEED_REQUEST_TIMEOUT, RSS_FEED_RETRIES, RSS_FEED_RETRY_BACKOFF, RSS_FEED_TOTAL_TIMEOUT, curl_download, extract_twitch_video_id, fetch_feed
 from hathor.podcast.archive import remove_ytdlp_intermediates
@@ -79,6 +79,48 @@ def test_curl_download(mocker):
             assert 'Episode_1.mp3' in episode_list[0]['file_path']
             path = Path(episode_list[0]['file_path'])
             assert path.exists()
+
+class ClosableRequestsMockObject(RequestsMockObject):
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def test_curl_download_defers_an_episode_that_does_not_fit(mocker, tmp_path):
+    response = ClosableRequestsMockObject({'content-type': 'audio/mpeg', 'content-length': str(500 * 1024 * 1024)}, '/unused')
+    mocker.patch('hathor.podcast.archive.get', return_value=response)
+    mocker.patch('hathor.podcast.sizing.free_bytes', return_value=100 * 1024 * 1024)
+    read = mocker.spy(ClosableRequestsMockObject, 'iter_content')
+    with pytest.raises(InsufficientSpace, match='needs about 500 MiB but only 100 MiB are free'):
+        curl_download('https://example.foo/big', tmp_path / 'ep')
+    # The body is never read, the connection is released, and nothing is left on disk
+    read.assert_not_called()
+    assert response.closed
+    assert not list(tmp_path.iterdir())
+
+
+def test_curl_download_checks_the_size_against_the_directory_it_writes_to(mocker, tmp_path):
+    response = ClosableRequestsMockObject({'content-type': 'audio/mpeg', 'content-length': '10'}, '/unused')
+    mocker.patch('hathor.podcast.archive.get', return_value=response)
+    free = mocker.patch('hathor.podcast.sizing.free_bytes', return_value=0)
+    target = tmp_path / 'podcast' / 'ep'
+    with pytest.raises(InsufficientSpace):
+        curl_download('https://example.foo/big', target)
+    free.assert_called_once_with(target.parent)
+
+
+def test_curl_download_that_fits_downloads(mocker, tmp_path):
+    with test_utils.temp_audio_file() as temp_audio_file:
+        size = Path(temp_audio_file).stat().st_size
+        response = ClosableRequestsMockObject({'content-type': 'audio/mpeg', 'content-length': str(size)}, temp_audio_file)
+        mocker.patch('hathor.podcast.archive.get', return_value=response)
+        mocker.patch('hathor.podcast.sizing.free_bytes', return_value=size)
+        path, downloaded = curl_download('https://example.foo/ok', tmp_path / 'ep')
+    assert downloaded == size
+    assert path.stat().st_size == size
+    assert not response.closed
+
 
 def test_curl_download_missing_directory(mocker):
     client = HathorClient()
@@ -622,6 +664,9 @@ class MockTwitchDL():
             ],
         }
 
+    def process_ie_result(self, info, download=True): #pylint:disable=unused-argument
+        return info
+
 
 def generate_mock_twitch(temp_audio_file, captured=None):
     @contextmanager
@@ -646,6 +691,20 @@ def test_twitch_broadcast_download(mocker):
                      side_effect=generate_mock_twitch(temp_audio_file))
         _file_path, size = manager.episode_download(_twitch_url(), 'bar')
         assert size == Path(temp_audio_file).stat().st_size
+
+
+def test_twitch_download_defers_a_broadcast_that_does_not_fit(mocker, tmp_path):
+    manager = build_twitch_manager(mocker, {
+        'videos': {'data': [twitch_video(video_id='123456')]},
+        'streams': {'data': []},
+    })
+    yt = test_utils.FakeYoutubeDL({'requested_formats': [{'filesize': 600}, {'filesize': 400}]}, tmp_path / 'ep.mp4')
+    mocker.patch('hathor.podcast.archive.YoutubeDL', side_effect=yt.opened)
+    mocker.patch('hathor.podcast.sizing.free_bytes', return_value=1999)
+    with pytest.raises(InsufficientSpace):
+        manager.episode_download(_twitch_url(), str(tmp_path / 'ep'))
+    # The two streams and the merged file make 2000 bytes at the peak: resolved, never downloaded
+    assert [call[0] for call in yt.calls] == ['extract_info']
 
 
 def test_twitch_broadcast_download_error(mocker):

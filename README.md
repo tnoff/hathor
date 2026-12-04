@@ -148,6 +148,18 @@ or add anything yt-dlp accepts, for example a `proxy`. The output template and
 logger are not overridable, since hathor reads the downloaded file path back out
 of the result and routes yt-dlp's output through its own logger.
 
+#### Free Space
+
+Before downloading, hathor compares the size of an episode with the free space of the directory it
+is written to, and defers the episode if it will not fit: it is skipped, keeps no file, and is tried
+again on the next sync, with a warning in the log (`Deferring episode N ... needs about X MiB but only
+Y MiB are free`). An RSS episode is measured by its `Content-Length`, before the body is read. A
+youtube or twitch episode is resolved first without downloading, using the size yt-dlp reports or, for
+HLS and DASH streams that report none, bitrate times duration. yt-dlp keeps the video, the audio and
+the merged file on disk at once, so a merge counts as twice its streams. An episode whose size is not
+known is downloaded as before. After a youtube or twitch download the log line `Downloaded N bytes,
+estimated peak was M bytes` shows how close the estimate was.
+
 The pacing keys shown above are the defaults. They exist because youtube rate
 limits an unpaced client: downloading a backlog back to back returns `HTTP Error
 429` on the first request of each video, which escalates into `Sign in to confirm

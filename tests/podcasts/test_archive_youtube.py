@@ -10,7 +10,7 @@ from googleapiclient.errors import HttpError
 import pytest
 from yt_dlp.utils import DownloadError
 
-from hathor.exc import EpisodeNotReady, HathorException
+from hathor.exc import EpisodeNotReady, HathorException, InsufficientSpace
 from hathor.podcast.archive import YoutubeManager, extract_youtube_video_id
 from hathor.podcast.archive import youtube_quota_exhausted
 from hathor.podcast.archive import YOUTUBE_KNOWN_STREAK_STOP, YOUTUBE_MAX_PAGES, YOUTUBE_NUM_RETRIES
@@ -512,6 +512,9 @@ class MockYoutubeDL():
             ],
         }
 
+    def process_ie_result(self, info, download=True): #pylint:disable=unused-argument
+        return info
+
 def generate_mock_youtube(temp_audio_file):
     @contextmanager
     def mock_youtube_client(_options):
@@ -541,6 +544,30 @@ def test_youtube_broadcast_download_error(mocker):
     mocker.patch('hathor.podcast.archive.YoutubeDL', side_effect=mock_youtube_error)
     with pytest.raises(HathorException, match='Error downloading youtube url: foo, issue downloading file'):
         manager.episode_download('foo', 'bar')
+
+def test_youtube_broadcast_download_defers_what_does_not_fit(mocker, tmp_path):
+    manager = youtube_manager(mocker)
+    # A 1 GB video and 100 MB of audio, merged: both streams plus the output are on disk at the peak
+    info = {'requested_formats': [{'filesize': 1_000_000_000}, {'filesize': 100_000_000}]}
+    yt = test_utils.FakeYoutubeDL(info, tmp_path / 'ep.mp4')
+    mocker.patch('hathor.podcast.archive.YoutubeDL', side_effect=yt.opened)
+    mocker.patch('hathor.podcast.sizing.free_bytes', return_value=2_000_000_000)
+    with pytest.raises(InsufficientSpace, match='needs about 2098 MiB'):
+        manager.episode_download('foo', str(tmp_path / 'ep'))
+    assert [call[0] for call in yt.calls] == ['extract_info']
+
+
+def test_youtube_broadcast_download_that_fits_downloads_what_it_resolved(mocker, tmp_path):
+    manager = youtube_manager(mocker)
+    media = tmp_path / 'ep.mp4'
+    media.write_bytes(b'x' * 50)
+    info = {'requested_formats': [{'filesize': 30}, {'filesize': 20}]}
+    yt = test_utils.FakeYoutubeDL(info, media)
+    mocker.patch('hathor.podcast.archive.YoutubeDL', side_effect=yt.opened)
+    mocker.patch('hathor.podcast.sizing.free_bytes', return_value=100)
+    assert manager.episode_download('foo', str(tmp_path / 'ep')) == (media, 50)
+    assert yt.calls == [('extract_info', 'foo', False), ('process_ie_result', info, True)]
+
 
 class MockYoutubeLiveEndedError():
     def extract_info(self, *args, **kwargs):

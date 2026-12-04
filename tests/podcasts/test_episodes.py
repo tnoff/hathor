@@ -1,11 +1,12 @@
 from contextlib import contextmanager
+import logging
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 import pytest
 
 from hathor.client import HathorClient
-from hathor.exc import AudioFileException, EpisodeNotReady, HathorException
+from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, InsufficientSpace
 from hathor.podcast.archive import RSSManager, YoutubeManager
 
 from tests.utils import temp_audio_file
@@ -482,6 +483,30 @@ def test_episode_download_not_ready(mocker):
             # Not ready episodes keep no file, so a later sync picks them up again
             assert client.episode_show(episode_list[0]['id'])[0]['file_path'] is None
 
+def test_episode_download_defers_an_episode_that_does_not_fit(mocker, caplog):
+    with TemporaryDirectory() as tmp_dir:
+        with temp_audio_file() as temp_audio:
+            client = HathorClient(podcast_directory=tmp_dir, google_api_key='foo', logger=logging.getLogger('test_defer'))
+            new_pod1 = client.podcast_create('rss', '1234', 'foo')
+            mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
+            client.episode_sync(include_podcasts=[new_pod1['id']])
+            episode_list = client.episode_list(only_files=False)
+
+            def download(download_url, _output_prefix, **_):
+                if download_url == episode_list[0]['download_url']:
+                    raise InsufficientSpace('Episode needs about 900 MiB but only 10 MiB are free in /data')
+                return Path(temp_audio), 123
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=download)
+
+            with caplog.at_level(logging.WARNING, logger='test_defer'):
+                downloaded = client.episode_download([ep['id'] for ep in episode_list])
+            # Deferred like a broadcast that is not ready: no file, no failure, the rest still download
+            assert [ep['id'] for ep in downloaded] == [episode_list[1]['id']]
+            assert client.episode_show(episode_list[0]['id'])[0]['file_path'] is None
+            # ... but said out loud, since a debug line would leave a full disk invisible
+            assert f'Deferring episode {episode_list[0]["id"]}' in caplog.text
+            assert '900 MiB but only 10 MiB' in caplog.text
+
 class MockYoutubeDLOptions():
     def __init__(self, audio_file):
         self.audio_file = audio_file
@@ -494,6 +519,9 @@ class MockYoutubeDLOptions():
                 },
             ],
         }
+
+    def process_ie_result(self, info, **_):
+        return info
 
 def test_episode_download_uses_client_ytdlp_options(mocker):
     captured = {}

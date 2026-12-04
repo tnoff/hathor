@@ -37,6 +37,12 @@ class EpisodeNotReady(HathorException):
     youtube or twitch broadcast that is live, upcoming, or still processing
     '''
 
+class InsufficientSpace(EpisodeNotReady):
+    '''
+    Episode would not fit in the free space of the download directory, so it is
+    deferred rather than downloaded. A later sync tries again, once space is freed
+    '''
+
 class FunctionUndefined(Exception):
     '''
     Throw error if function not inherited
