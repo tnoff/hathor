@@ -4,6 +4,12 @@ This file provides guidance to AI coding agents working in this repository. It d
 
 For setup, test, and lint commands see [DEVELOPMENT.md](DEVELOPMENT.md). For user-facing usage (CLI, config schema, Docker, archive types) see [README.md](README.md).
 
+## Every change ships a changelog fragment, and a code change bumps `VERSION`
+
+Add `changelog.d/<short-slug>.md` to the PR: one paragraph in the past tense about what changed for someone running hathor (what they will see, not which functions moved). On release the workflow folds the fragments into `CHANGELOG.md` and deletes them, so never edit `CHANGELOG.md` by hand and never put two changes in one fragment.
+
+Also bump `VERSION` (the single source of truth; `pyproject.toml` reads it) in the same PR when the change touches `hathor/`, `hathor_smoke/`, `Dockerfile` or dependencies: a patch for a `fix:`, a minor for a `feat:`. Merging a bump to `main` is what cuts the release. A change that ships nothing (docs, tests, CI) gets a fragment and no bump, and waits for the next release to be folded in. Renovate branches named `renovate/dev-*` get both from CI, so do not add them by hand. A PR without a fragment, or a code change without a bump, is not finished. See [DEVELOPMENT.md](DEVELOPMENT.md#releasing).
+
 ## Architecture
 
 ### Core Components

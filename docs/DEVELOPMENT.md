@@ -164,6 +164,13 @@ Built and scanned on every PR that touches an image input (`Dockerfile`,
 
 ## Releasing
 
+Every PR adds a changelog fragment, `changelog.d/<short-slug>.md`: one paragraph, past tense, about
+what changed for someone running hathor. A PR that changes `hathor/`, `hathor_smoke/`, the
+`Dockerfile` or dependencies also bumps `VERSION`: patch for a `fix:`, minor for a `feat:`. A
+change that ships nothing (docs, tests, CI) has a fragment and no bump, and is folded into the
+changelog by the next release. Renovate's `renovate/dev-*` branches get both from the `Bump version`
+job, so they are not done by hand.
+
 `VERSION` at the repo root is the source of truth. Merging a bump to
 `main` runs `.github/workflows/release.yml`, which assembles the
 changelog, tags, and creates the GitHub release (shared workflows from
