@@ -21,11 +21,11 @@ dependencies = [
     "mutagen==1.48.1",
     # OTLP export is opt-in: nothing is set up unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
     # The http exporter is used over grpc to stay pure python (no grpcio wheels to track)
-    "opentelemetry-exporter-otlp-proto-http==1.45.2",
-    "opentelemetry-instrumentation-logging==0.66b2",
-    "opentelemetry-instrumentation-requests==0.66b2",
-    "opentelemetry-instrumentation-sqlalchemy==0.66b2",
-    "opentelemetry-sdk==1.45.2",
+    "opentelemetry-exporter-otlp-proto-http==1.45.3",
+    "opentelemetry-instrumentation-logging==0.66b3",
+    "opentelemetry-instrumentation-requests==0.66b3",
+    "opentelemetry-instrumentation-sqlalchemy==0.66b3",
+    "opentelemetry-sdk==1.45.3",
     "Pillow==13.0.0",
     "pyaml-env==1.2.2",
     "requests==2.34.2",
@@ -42,8 +42,8 @@ test = [
     "pytest==9.2.0",
     "pytest-mock==3.17.0",
     "pytest-cov==7.1.0",
-    "tox==4.67.16",
-    "pylint==4.1.4",
+    "tox==4.67.19",
+    "pylint==4.1.5",
     "requests-mock==1.12.1",
     "bandit==1.9.4",
 ]
