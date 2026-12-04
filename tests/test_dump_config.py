@@ -29,6 +29,7 @@ CONFIG = {
         'twitch_client_id': 'public-client-id',
         'twitch_client_secret': TWITCH_SECRET,
         'youtube_skip_shorts': True,
+        'proxy': f'http://user:{PROXY_PASSWORD}@hathor-vpn:8888',
         'ytdlp_options': {
             'cookiefile': '/tmp/youtube-cookies.txt',
             'proxy': f'http://user:{PROXY_PASSWORD}@proxy.example.com:8080',
@@ -49,6 +50,7 @@ def test_credentials_are_hidden_and_the_rest_is_kept():
     assert hathor['feed_base_url'] == 'https://tyler-north.com/<hidden>'
     assert hathor['database_connection_string'] == 'postgresql://hathor:<hidden>@db.example.com:5432/hathor'
     assert hathor['ytdlp_options']['proxy'] == 'http://<hidden>@proxy.example.com:8080'
+    assert hathor['proxy'] == 'http://<hidden>@hathor-vpn:8888'
     # everything that is not a credential comes through unchanged
     assert hathor['podcast_directory'] == '/data/podcasts'
     assert hathor['twitch_client_id'] == 'public-client-id'

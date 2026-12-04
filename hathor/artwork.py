@@ -39,9 +39,9 @@ def image_extension(data: bytes) -> str | None:
 def _too_big(max_bytes: int) -> HathorException:
     return HathorException(f'Image is larger than {max_bytes} bytes')
 
-def _download(url: str, max_bytes: int, timeout: int) -> bytes:
+def _download(url: str, max_bytes: int, timeout: int, proxy: str | None = None) -> bytes:
     try:
-        response = get(url, allow_redirects=True, timeout=timeout, stream=True)
+        response = get(url, allow_redirects=True, timeout=timeout, stream=True, proxies=utils.request_proxies(proxy))
         try:
             response.raise_for_status()
             if int(response.headers.get('Content-Length') or 0) > max_bytes:
@@ -89,7 +89,8 @@ def _decode(data: bytes, extension: str) -> tuple[bytes, str]:
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
         raise HathorException(f'Not a readable image: {error}') from error
 
-def load_image(source: str, max_bytes: int = MAX_IMAGE_BYTES, timeout: int = IMAGE_TIMEOUT) -> tuple[bytes, str]:
+def load_image(source: str, max_bytes: int = MAX_IMAGE_BYTES, timeout: int = IMAGE_TIMEOUT,
+               proxy: str | None = None) -> tuple[bytes, str]:
     '''
     Read an image from a url or a local file and check it really is one
 
@@ -101,11 +102,12 @@ def load_image(source: str, max_bytes: int = MAX_IMAGE_BYTES, timeout: int = IMA
     source      :   http(s) url or path of a file
     max_bytes   :   Largest image accepted
     timeout     :   Seconds to wait on the server
+    proxy       :   Proxy url a download goes through, if any (a local file is not downloaded)
 
     Returns: the image bytes and the file extension for them, such as .jpg
     '''
     if source.startswith(('http://', 'https://')):
-        data = _download(source, max_bytes, timeout)
+        data = _download(source, max_bytes, timeout, proxy)
     else:
         path = Path(source)
         if not path.is_file():

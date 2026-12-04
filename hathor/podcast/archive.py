@@ -155,13 +155,14 @@ def youtube_quota_exhausted(error: HttpError) -> bool:
             return True
     return False
 
-def curl_download(episode_url: str, output_path: Path) -> int:
+def curl_download(episode_url: str, output_path: Path, proxy: str | None = None) -> int:
     '''
     Download url to file
     episode_url : Episode url
     output_path : Path to output file
+    proxy       : Proxy url the download goes through, if any
     '''
-    req = get(episode_url, allow_redirects=True, timeout=120, stream=True)
+    req = get(episode_url, allow_redirects=True, timeout=120, stream=True, proxies=utils.request_proxies(proxy))
     if not req.ok:
         raise HathorException(f'Unable to download url: {episode_url}, status code: {req.status_code}')
     try:
@@ -200,19 +201,20 @@ def curl_download(episode_url: str, output_path: Path) -> int:
                 download_size += len(chunk)
     return output_path, download_size
 
-def fetch_feed(feed_url: str):
+def fetch_feed(feed_url: str, proxy: str | None = None):
     '''
     Fetch and parse an rss feed, giving up on a host that stops answering
     or keeps trickling bytes for longer than RSS_FEED_TOTAL_TIMEOUT. A timeout,
     connection error or HTTP 5xx is retried up to RSS_FEED_RETRIES times, all
     within the same total deadline
     feed_url : URL of the feed
+    proxy    : Proxy url the fetch goes through, if any
     '''
     deadline = monotonic() + RSS_FEED_TOTAL_TIMEOUT
     attempt = 0
     while True:
         try:
-            return _fetch_feed_once(feed_url, deadline)
+            return _fetch_feed_once(feed_url, deadline, proxy)
         except _RetryableFeedError as error:
             attempt += 1
             if attempt > RSS_FEED_RETRIES or monotonic() + RSS_FEED_RETRY_BACKOFF > deadline:
@@ -224,15 +226,17 @@ def fetch_feed(feed_url: str):
 class _RetryableFeedError(Exception):
     '''A failed feed fetch that a fresh request may clear'''
 
-def _fetch_feed_once(feed_url: str, deadline: float):
+def _fetch_feed_once(feed_url: str, deadline: float, proxy: str | None = None):
     '''
     Single attempt at fetching and parsing an rss feed
     feed_url : URL of the feed
     deadline : monotonic time after which the download is abandoned
+    proxy    : Proxy url the fetch goes through, if any
     '''
     try:
         req = get(feed_url, allow_redirects=True, timeout=RSS_FEED_REQUEST_TIMEOUT, stream=True,
-                  headers={'User-Agent': USER_AGENT, 'Accept': ACCEPT_HEADER})
+                  headers={'User-Agent': USER_AGENT, 'Accept': ACCEPT_HEADER},
+                  proxies=utils.request_proxies(proxy))
     except RequestException as error:
         raise _RetryableFeedError(f'Unable to fetch rss feed {feed_url}: {error}') from error
     try:
@@ -336,8 +340,18 @@ class ArchiveInterface():
     Basic Archive Interface
     Must be inherited
     '''
-    def __init__(self, logger: RootLogger, **_):
+    def __init__(self, logger: RootLogger, proxy: str | None = None, **_):
         self.logger = logger
+        # Where an rss feed, episode media, the shorts check and yt-dlp go out through. The youtube,
+        # google and twitch APIs never use it
+        self.proxy = proxy
+
+    def _proxy_options(self) -> dict:
+        '''
+        The yt-dlp option that sends its requests through the proxy. It sits under the
+        `ytdlp_options` setting, so a `proxy` given there still wins
+        '''
+        return {'proxy': self.proxy} if self.proxy else {}
 
     def broadcast_update(self, broadcast_id, max_results=None, filters=None, **kwargs):
         '''
@@ -355,8 +369,8 @@ class RSSManager(ArchiveInterface):
     '''
     RSS Archive Manager
     '''
-    def __init__(self, logger: RootLogger, **_):
-        ArchiveInterface.__init__(self, logger)
+    def __init__(self, logger: RootLogger, proxy: str | None = None, **_):
+        ArchiveInterface.__init__(self, logger, proxy)
 
     def broadcast_update(self, broadcast_id: str, max_results: int | None = None, filters: list[str] | None = None, **_):
         '''
@@ -366,7 +380,7 @@ class RSSManager(ArchiveInterface):
         filters      : Regex filters to match against titles
         '''
         self.logger.debug(f'Getting episode info from RSS feed: {broadcast_id}')
-        data = fetch_feed(broadcast_id)
+        data = fetch_feed(broadcast_id, self.proxy)
         try:
             data['feed']['link']
         except KeyError as error:
@@ -408,14 +422,14 @@ class RSSManager(ArchiveInterface):
         download_url    : URL to download from
         output_prefix   : Name of file, should not include suffix
         '''
-        return curl_download(download_url, output_prefix)
+        return curl_download(download_url, output_prefix, self.proxy)
 
 class YoutubeManager(ArchiveInterface):
     '''
     Youtube Archive Manager
     '''
     def __init__(self, logger, **kwargs):
-        ArchiveInterface.__init__(self, logger)
+        ArchiveInterface.__init__(self, logger, kwargs.get('proxy', None))
         self.google_api_key = kwargs.get('google_api_key', None)
         if not self.google_api_key:
             raise HathorException('Google API Key not passed')
@@ -471,7 +485,7 @@ class YoutubeManager(ArchiveInterface):
         '''
         try:
             response = head(f'{YOUTUBE_SHORTS_URL}/{video_id}', allow_redirects=False,
-                            timeout=YOUTUBE_SHORTS_REQUEST_TIMEOUT)
+                            timeout=YOUTUBE_SHORTS_REQUEST_TIMEOUT, proxies=utils.request_proxies(self.proxy))
         except Exception as e: #pylint:disable=broad-except
             self.logger.warning(f'Shorts check failed for video {video_id}: {str(e)}')
             return None
@@ -642,6 +656,7 @@ class YoutubeManager(ArchiveInterface):
                 '/best'
             ),
             **YOUTUBE_PACING_YTDLP_OPTIONS,
+            **self._proxy_options(),
             **self.ytdlp_options,
             # Not overridable: the episode file path is read back out of the
             # download result, and yt-dlp's output belongs on hathor's logger.
@@ -673,7 +688,7 @@ class TwitchManager(ArchiveInterface):
     skipped, and picked up on a later sync once twitch has finished the VOD.
     '''
     def __init__(self, logger, **kwargs):
-        ArchiveInterface.__init__(self, logger)
+        ArchiveInterface.__init__(self, logger, kwargs.get('proxy', None))
         self.twitch_client_id = kwargs.get('twitch_client_id', None)
         self.twitch_client_secret = kwargs.get('twitch_client_secret', None)
         if not self.twitch_client_id or not self.twitch_client_secret:
@@ -817,6 +832,7 @@ class TwitchManager(ArchiveInterface):
             'noplaylist' : True,
             # Twitch serves muxed HLS variants, the split streams are a fallback
             'format': 'bestvideo+bestaudio/best',
+            **self._proxy_options(),
             **self.ytdlp_options,
             # Not overridable: the episode file path is read back out of the
             # download result, and yt-dlp's output belongs on hathor's logger.

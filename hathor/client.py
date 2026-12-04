@@ -146,7 +146,8 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                  index_file: Path | None = None,
                  plugins_directory: Path | None = None,
                  feeds_directory: Path | None = None,
-                 feed_base_url: str | None = None):
+                 feed_base_url: str | None = None,
+                 proxy: str | None = None):
         '''
         Initialize the hathor client
         podcast_directory               :   Directory where new podcasts will be placed by default
@@ -158,6 +159,9 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         logger                          :   Logger for client to use
         ytdlp_options                   :   Extra options passed to yt-dlp, merged over hathor's own
         youtube_skip_shorts             :   Leave youtube shorts out of episode syncs
+        proxy                           :   Proxy url (http://host:port) for rss feeds, episode media, artwork,
+                                            the youtube shorts check and yt-dlp. The youtube, google and twitch
+                                            APIs are not sent through it
         index_file                      :   Where `episode_index` writes the index of episode files
         plugins_directory               :   Load plugins from this directory instead of the package's hathor/plugins/
         feeds_directory                 :   Where `episode_index` also writes an rss feed per podcast and an opml file. Owned by hathor
@@ -189,6 +193,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         self.twitch_client_secret = twitch_client_secret
         self.ytdlp_options = ytdlp_options or {}
         self.youtube_skip_shorts = youtube_skip_shorts
+        self.proxy = proxy
         self.index_file = Path(index_file) if index_file else None
         self._archive_managers = {}
 
@@ -236,7 +241,8 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                                                  'twitch_client_id' : self.twitch_client_id,
                                                  'twitch_client_secret' : self.twitch_client_secret,
                                                  'ytdlp_options' : self.ytdlp_options,
-                                                 'youtube_skip_shorts' : self.youtube_skip_shorts})
+                                                 'youtube_skip_shorts' : self.youtube_skip_shorts,
+                                                 'proxy' : self.proxy})
         self._archive_managers[archive_type] = manager
         return manager
 
@@ -432,7 +438,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         if self.podcast_directory is None:
             self._fail('No podcast_directory set in config, nowhere to store the image')
         try:
-            return artwork.load_image(image)
+            return artwork.load_image(image, proxy=self.proxy)
         except HathorException as error:
             message = f'Podcast {podcast_id} image {utils.mask_url_secrets(image)}: {error}'
             self.logger.error(message)

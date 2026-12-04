@@ -27,6 +27,14 @@ def check_patreon(url: str) -> bool:
     processed_url = urlparse(url)
     return 'patreonusercontent' in processed_url.netloc
 
+def request_proxies(proxy: str | None) -> dict | None:
+    '''
+    The `proxies` argument for a requests call that should leave through a proxy, or None
+    to leave the request as it is
+    proxy: Proxy url such as http://hathor-vpn:8888, or None
+    '''
+    return {'http': proxy, 'https': proxy} if proxy else None
+
 def normalize_name(name: str) -> str:
     '''
     Remove non alpha numeric characters from string
