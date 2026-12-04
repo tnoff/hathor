@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.17.0] - 2026-12-04
+
+### Changed
+
+- An episode that will not fit in the free space of the download directory is now deferred instead of filling the disk: it is skipped, keeps no file, and is tried again on the next sync, with a warning in the log. RSS episodes are measured by `Content-Length` before the body is read; YouTube and Twitch episodes are resolved first without downloading, using the size yt-dlp reports or bitrate times duration for HLS and DASH, and a merge of separate video and audio counts twice since yt-dlp keeps every stream and the output on disk. Episodes of unknown size download as before, and the log now shows the estimate next to the final size.
+
 ## [2.16.2] - 2026-12-04
 
 ### Changed
