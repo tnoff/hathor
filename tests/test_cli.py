@@ -10,7 +10,7 @@ from yaml import dump
 from hathor.cli import cli
 from hathor.podcast.archive import RSSManager
 
-from tests.utils import temp_audio_file
+from tests.utils import fake_download, temp_audio_file
 
 basic_config_data = {
     'hathor': {
@@ -177,7 +177,7 @@ def test_podcast_show():
                         'automatic_episode_download': True,
                         'image': None,
                         'broadcast_id': 'https://foo.com/example',
-                        'file_location': tmp_dir,
+                        'file_location': '.',
                         'id': 1,
                         'max_allowed': None,
                         'name': 'temp-pod'
@@ -207,7 +207,7 @@ def test_podcast_update():
                     'automatic_episode_download': True,
                     'image': None,
                     'broadcast_id': 'https://foo.com/example',
-                    'file_location': tmp_dir,
+                    'file_location': '.',
                     'id': 1,
                     'max_allowed': None,
                     'name': 'temp-pod'
@@ -570,7 +570,7 @@ def test_episode_download(mocker):
                                         'rss', 'https://foo.com/example', 'temp-pod',
                                         '--file-location', tmp_dir])
                     mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-                    mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+                    mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'sync'])
                     result = runner.invoke(cli, ['-c', f'{config.name}', '--json', 'episode', 'download', '1'])
                     assert loads(result.output) == [
@@ -579,7 +579,7 @@ def test_episode_download(mocker):
                             'description': 'Episode 0 description',
                             'download_url': 'https://foo.com/example1',
                             'processed_url': 'https://foo.com/example1',
-                            'file_path': temp_audio,
+                            'file_path': '2024-12-07.Episode_0.mp3',
                             'file_size': 123,
                             'id': 1,
                             'podcast_id': 1,
@@ -606,13 +606,12 @@ def test_episode_delete(mocker):
                                         'rss', 'https://foo.com/example', 'temp-pod',
                                         '--file-location', tmp_dir])
                     mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-                    mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+                    mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'sync'])
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'download', '1'])
                     result = runner.invoke(cli, ['-c', f'{config.name}', '--json', 'episode', 'delete', '1'])
                     assert loads(result.output) == [1]
-                    temp_audio_path = Path(temp_audio)
-                    assert not temp_audio_path.exists()
+                    assert not (Path(tmp_dir) / '2024-12-07.Episode_0.mp3').exists()
 
 def test_episode_delete_keep_files(mocker):
     with NamedTemporaryFile(suffix='.sql') as db_file:
@@ -632,13 +631,12 @@ def test_episode_delete_keep_files(mocker):
                                         'rss', 'https://foo.com/example', 'temp-pod',
                                         '--file-location', tmp_dir])
                     mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-                    mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+                    mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'sync'])
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'download', '1'])
                     result = runner.invoke(cli, ['-c', f'{config.name}', '--json', 'episode', 'delete', '1', '--no-delete-files'])
                     assert loads(result.output) == [1]
-                    temp_audio_path = Path(temp_audio)
-                    assert temp_audio_path.exists()
+                    assert (Path(tmp_dir) / '2024-12-07.Episode_0.mp3').exists()
 
 def test_episode_update_file_location(mocker):
     with NamedTemporaryFile(suffix='.sql') as db_file:
@@ -659,7 +657,7 @@ def test_episode_update_file_location(mocker):
                                             'rss', 'https://foo.com/example', 'temp-pod',
                                             '--file-location', tmp_dir])
                         mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-                        mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+                        mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
                         runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'sync'])
                         runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'download', '1'])
                         result = runner.invoke(cli, ['-c', f'{config.name}', '--json', 'episode',
@@ -669,7 +667,7 @@ def test_episode_update_file_location(mocker):
                             'description': 'Episode 0 description',
                             'download_url': 'https://foo.com/example1',
                             'processed_url': 'https://foo.com/example1',
-                            'file_path': temp_audio_new.name,
+                            'file_path': str(temp_audio_new.name),
                             'file_size': 123,
                             'id': 1,
                             'podcast_id': 1,
@@ -695,14 +693,13 @@ def test_episode_delete_file(mocker):
                                         'rss', 'https://foo.com/example', 'temp-pod',
                                         '--file-location', tmp_dir])
                     mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-                    mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+                    mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'sync'])
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'download', '1'])
                     result = runner.invoke(cli, ['-c', f'{config.name}', '--json', 'episode',
                                                     'delete-file', '1'])
                     assert loads(result.output) == [1]
-                    temp_audio_path = Path(temp_audio)
-                    assert not temp_audio_path.exists()
+                    assert not (Path(tmp_dir) / '2024-12-07.Episode_0.mp3').exists()
 
 def test_episode_update(mocker):
     with NamedTemporaryFile(suffix='.sql') as db_file:
@@ -722,7 +719,7 @@ def test_episode_update(mocker):
                                         'rss', 'https://foo.com/example', 'temp-pod',
                                         '--file-location', tmp_dir])
                     mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-                    mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+                    mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'sync'])
                     runner.invoke(cli, ['-c', f'{config.name}', 'episode', 'download', '1'])
                     result = runner.invoke(cli, ['-c', f'{config.name}', '--json', 'episode',
@@ -732,7 +729,7 @@ def test_episode_update(mocker):
                         'description': 'Episode 0 description',
                         'download_url': 'https://foo.com/example1',
                         'processed_url': 'https://foo.com/example1',
-                        'file_path': temp_audio,
+                        'file_path': '2024-12-07.Episode_0.mp3',
                         'file_size': 123,
                         'id': 1,
                         'podcast_id': 1,

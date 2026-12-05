@@ -46,7 +46,7 @@ from hathor.client import HathorClient
 from hathor.database.tables import PodcastEpisode
 from hathor.exc import SyncFailure
 from hathor.podcast.archive import RSSManager
-from tests.utils import temp_audio_file
+from tests.utils import fake_download, temp_audio_file
 
 KEY_URL = 'https://www.patreon.com/rss/someshow?auth=SECRETKEY&show=123'
 OTEL_VARIABLES = (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
@@ -215,9 +215,8 @@ def test_downloads_get_a_span_per_episode_with_stages(world, exporters, mocker):
     spans, _ = exporters
     world.episode_sync()
     with temp_audio_file() as audio:
-        mocker.patch.object(RSSManager, 'episode_download', return_value=(world.podcast_directory / 'a.mp3', 10))
+        mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(audio, 10))
         mocker.patch('hathor.client.tags_update')
-        mocker.patch('pathlib.Path.resolve', return_value=audio)
         world.episode_download([1])
     flush()
     finished = {s.name: s for s in spans.get_finished_spans()}

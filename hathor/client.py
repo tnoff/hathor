@@ -9,11 +9,10 @@ import os
 from logging import RootLogger
 import re
 from hashlib import sha256
-from shutil import move
 from typing import Literal
 
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from sqlalchemy import create_engine
 from sqlalchemy import and_, desc, or_
 from sqlalchemy.orm import sessionmaker
@@ -29,6 +28,7 @@ from hathor import telemetry
 from hathor.telemetry import TRACER
 from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, InsufficientSpace, SyncFailure
 from hathor.podcast.archive import ARCHIVE_TYPES, VALID_ARCHIVE_KEYS
+from hathor.storage import LocalStorage, Storage
 from hathor import utils
 
 # Where podcast artwork is kept, under the podcast directory
@@ -147,7 +147,9 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                  plugins_directory: Path | None = None,
                  feeds_directory: Path | None = None,
                  feed_base_url: str | None = None,
-                 proxy: str | None = None):
+                 proxy: str | None = None,
+                 scratch_directory: Path | None = None,
+                 storage: Storage | None = None):
         '''
         Initialize the hathor client
         podcast_directory               :   Directory where new podcasts will be placed by default
@@ -166,10 +168,15 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         plugins_directory               :   Load plugins from this directory instead of the package's hathor/plugins/
         feeds_directory                 :   Where `episode_index` also writes an rss feed per podcast and an opml file. Owned by hathor
         feed_base_url                   :   Where the library is served, such as https://example.com/hathor/<token>. Required with feeds_directory
+        scratch_directory               :   Where episodes are downloaded and tagged before they are stored. Defaults to the
+                                            podcast's own directory, which for local storage means nothing is copied afterwards
+        storage                         :   Where episode files and artwork are kept. Defaults to LocalStorage on podcast_directory
         '''
         self.podcast_directory = None
         if podcast_directory:
             self.podcast_directory = Path(podcast_directory)
+        self.storage = storage or LocalStorage(self.podcast_directory)
+        self.scratch_directory = Path(scratch_directory) if scratch_directory else None
         self.datetime_output_format = datetime_output_format
         self.logger = logger or utils.setup_logger('Hathor')
         # With OTEL_* set in the environment, also exports this logger's records
@@ -181,7 +188,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         self.engine = create_engine(f'{self.database_connection_string}')
         self.logger.debug(f'Initializing hathor client with database connection {self.database_connection_string}')
 
-        migrate(self.engine, self.logger)
+        migrate(self.engine, self.logger, podcast_directory=self.podcast_directory)
         self.db_session = sessionmaker(bind=self.engine)()
 
         if not google_api_key:
@@ -314,14 +321,14 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             file_location = Path(self.podcast_directory) / utils.normalize_name(podcast_name)
         else:
             file_location = Path(file_location)
-
+        directory_key = self.storage.key_from_path(file_location)
 
         pod_args = {
             'name' : utils.clean_string(podcast_name),
             'archive_type' : archive_type,
             'broadcast_id' : utils.clean_string(broadcast_id),
             'max_allowed' : max_allowed,
-            'file_location' : str(file_location.resolve()),
+            'file_location' : directory_key,
             'artist_name' : utils.clean_string(artist_name),
             'automatic_episode_download' : automatic_download,
         }
@@ -330,8 +337,8 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         self.db_session.commit()
         self.logger.info(f'Podcast created, id: {new_pod.id}, name: {new_pod.name}')
 
-        self.logger.debug(f'Ensuring podcast {new_pod.id} path exists {str(file_location)}')
-        file_location.mkdir(exist_ok=True, parents=True)
+        self.logger.debug(f'Ensuring podcast {new_pod.id} path exists {directory_key}')
+        self.storage.ensure_directory(directory_key)
         return new_pod.as_dict(self.datetime_output_format)
 
     @run_plugins
@@ -448,34 +455,29 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         '''
         Write a podcast's artwork under the podcast directory, replacing its previous one
 
-        Returns: the path stored in the database, relative to the podcast directory
+        Returns: the key stored in the database, relative to the podcast directory
         '''
-        directory = self.podcast_directory / IMAGE_DIRECTORY
-        directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f'{podcast_id}{extension}'
-        utils.write_bytes_atomic(path, data)
+        key = self.storage.join(IMAGE_DIRECTORY, f'{podcast_id}{extension}')
+        self.storage.write_bytes(key, data)
         self.logger.info(f'Stored {len(data)} byte image for podcast {podcast_id}')
-        return path.relative_to(self.podcast_directory).as_posix()
+        return key
 
-    def _image_path(self, relative_path: str | None) -> Path | None:
+    def _image_key(self, key: str | None) -> str | None:
         '''
-        File for a stored image path, or None if there is no such file inside the podcast directory
+        The key of a stored image, or None if there is no such file inside the podcast directory
         '''
-        if not relative_path or self.podcast_directory is None:
+        if not key or self.podcast_directory is None:
             return None
-        path = (self.podcast_directory / relative_path).resolve()
-        try:
-            path.relative_to(self.podcast_directory.resolve())
-        except ValueError:
+        public = self.storage.public_key(key)
+        if public is None or not self.storage.exists(public):
             return None
-        return path if path.is_file() else None
+        return public
 
-    def _image_remove(self, relative_path: str):
-        path = self._image_path(relative_path)
-        if path:
-            path.unlink()
-            self.logger.info(f'Removed stored image {relative_path}')
-
+    def _image_remove(self, key: str):
+        key = self._image_key(key)
+        if key:
+            self.storage.delete(key)
+            self.logger.info(f'Removed stored image {key}')
 
     @run_plugins
     def podcast_update_file_location(self, podcast_id: int,
@@ -492,37 +494,32 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         pod = self.db_session.get(Podcast, podcast_id)
         if not pod:
             self._fail(f'Podcast not found for ID: {podcast_id}')
-        old_podcast_dir = Path(pod.file_location)
-        new_podcast_dir = Path(file_location)
+        old_directory = pod.file_location
+        new_directory = self.storage.key_from_path(Path(file_location))
 
         # The file location is committed only after the files have been moved. If a move
         # raises, the podcast still points at the directory the remaining files are in,
         # so the command can be run again once the cause is fixed.
         if move_files:
-            self.logger.info(f'Moving files from old dir: {str(old_podcast_dir)} to new dir: {str(new_podcast_dir.resolve())}')
-            new_podcast_dir.mkdir(exist_ok=True, parents=True)
+            self.logger.info(f'Moving files from old dir: {old_directory} to new dir: {new_directory}')
+            self.storage.ensure_directory(new_directory)
 
             episodes = self.db_session.query(PodcastEpisode).filter(PodcastEpisode.podcast_id == podcast_id)
             episodes = episodes.filter(PodcastEpisode.file_path != None)
             for episode in episodes:
-                episode_path = Path(episode.file_path)
-                new_path = new_podcast_dir / episode_path.name
-                # Not Path.rename, which is os.rename and fails with EXDEV when the two
-                # directories are on different filesystems, or merely on different mount
-                # points of the same filesystem -- which is what two bind mounts of one
-                # drive are inside a container. move falls back to a copy and unlink.
-                move(episode_path, new_path)
-                episode.file_path = str(new_path.resolve())
-                self.logger.info(f'Updating episode {episode.id} to path {str(new_path.resolve())} in db')
+                new_key = self.storage.join(new_directory, PurePosixPath(episode.file_path).name)
+                self.storage.move(episode.file_path, new_key)
+                episode.file_path = new_key
+                self.logger.info(f'Updating episode {episode.id} to path {new_key} in db')
                 self.db_session.commit()
-            # rm_tree is recursive, so removing the old dir when it resolves to the new one
+            # delete_tree is recursive, so removing the old dir when it is the new one
             # would delete the files that were just moved into it
-            if old_podcast_dir.resolve() != new_podcast_dir.resolve():
-                utils.rm_tree(old_podcast_dir)
+            if self.storage.canonical(old_directory) != self.storage.canonical(new_directory):
+                self.storage.delete_tree(old_directory)
 
-        pod.file_location = str(new_podcast_dir.resolve())
+        pod.file_location = new_directory
         self.db_session.commit()
-        self.logger.info(f'Updated podcast id: {podcast_id} file location to {str(new_podcast_dir.resolve())}')
+        self.logger.info(f'Updated podcast id: {podcast_id} file location to {new_directory}')
         return pod.as_dict(self.datetime_output_format)
 
     @run_plugins
@@ -553,7 +550,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             self.logger.info(f'Deleted podcast record: {podcast.id}')
             # delete files if needed
             if delete_files:
-                utils.rm_tree(Path(podcast.file_location))
+                self.storage.delete_tree(podcast.file_location)
             # the artwork is not an episode file, so goes either way
             self._image_remove(podcast.image)
             podcasts_deleted.append(podcast.id)
@@ -834,14 +831,13 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             self._fail(f'Podcast Episode not found for ID: {episode_id}')
         podcast = self.db_session.get(Podcast, episode.podcast_id)
         file_path = Path(file_path)
-        pod_path = Path(podcast.file_location)
-        existing_path = Path(episode.file_path)
-        if file_path.parent != pod_path.parent:
+        new_key = self.storage.key_from_path(file_path)
+        if self.storage.parent_key(new_key) != self.storage.parent_key(podcast.file_location):
             self._fail(f'Podcast Episode cannot be moved out of podcast file location: {str(podcast.file_location)}')
-        if existing_path.suffix != file_path.suffix:
-            self._fail(f'New path {str(file_path)} suffix must match original suffix {str(existing_path)}')
-        existing_path.rename(file_path)
-        episode.file_path = str(file_path.resolve())
+        if PurePosixPath(episode.file_path).suffix != file_path.suffix:
+            self._fail(f'New path {str(file_path)} suffix must match original suffix {str(episode.file_path)}')
+        self.storage.move(episode.file_path, new_key)
+        episode.file_path = new_key
         self.logger.info(f'Update episode: {episode.id} file path to: {str(file_path)}')
         self.db_session.commit()
         return episode.as_dict(self.datetime_output_format)
@@ -917,20 +913,31 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                 episodes_downloaded.append(downloaded)
         return episodes_downloaded
 
+    def _staging_directory(self, podcast: Podcast) -> Path:
+        '''
+        Where an episode of this podcast is downloaded and tagged before it is stored: under the
+        scratch directory if one is set, otherwise the podcast's own directory when storage has one
+        '''
+        if self.scratch_directory is not None:
+            directory = self.scratch_directory / str(podcast.id)
+            directory.mkdir(parents=True, exist_ok=True)
+            return directory
+        directory = self.storage.staging_path(podcast.file_location)
+        if directory is None:
+            self._fail('This storage has nowhere to download into, set scratch_directory')
+        return directory
+
     def _episode_download_one(self, episode: PodcastEpisode, podcast: Podcast) -> dict | None:
         '''
         Download one episode and tag it. Returns the episode as a dictionary, or None
         if it was skipped because it is not ready or could not be downloaded
         '''
-        def build_episode_path(episode, podcast):
-            return Path(podcast.file_location) / f'{datetime.strftime(episode.date, self.datetime_output_format)}.{utils.normalize_name(episode.title)}'
-
         manager = self._archive_manager(podcast.archive_type)
 
         self.logger.info(f'Downloading episode {episode.id} of podcast {podcast.id} ({podcast.name}): {utils.clean_string(episode.title)}')
         self.logger.debug(f'Downloading episode: {episode.id} data from url: {episode.download_url}')
 
-        episode_path_prefix = build_episode_path(episode, podcast)
+        episode_path_prefix = self._staging_directory(podcast) / f'{datetime.strftime(episode.date, self.datetime_output_format)}.{utils.normalize_name(episode.title)}'
 
         try:
             with TRACER.start_as_current_span('hathor.archive_download',
@@ -950,11 +957,8 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             return None
         self.logger.info(f'Downloaded episode {episode.id} data to file {str(output_path)}')
 
-        episode.file_path = str(output_path.resolve())
-        episode.file_size = download_size
-        self.db_session.commit()
-
-        # Update metadata tags
+        # Update metadata tags, on the file where it was downloaded: the row is only
+        # committed once the finished file is in storage
         # use artist name if possible
         artist_name = podcast.artist_name or podcast.name
         audio_tags = {
@@ -970,6 +974,13 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             self.logger.debug(f'Updated database audio tags for episode {episode.id}')
         except AudioFileException as error:
             self.logger.warning(f'Unable to update tags on file {str(output_path)} : {str(error)}')
+
+        key = self.storage.join(podcast.file_location, output_path.name)
+        with TRACER.start_as_current_span('hathor.storage_put', attributes={'episode_id': episode.id}):
+            self.storage.put_file(output_path, key)
+        episode.file_path = key
+        episode.file_size = download_size
+        self.db_session.commit()
         return episode.as_dict(self.datetime_output_format)
 
     @run_plugins
@@ -986,12 +997,11 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         episodes_deleted = []
         for episode in query_input:
             if episode.file_path is not None:
-                file_path = Path(episode.file_path)
                 try:
-                    file_path.unlink()
+                    self.storage.delete(episode.file_path)
                 except FileNotFoundError:
                     # Already gone, still clear the record so it is not stuck pointing at a missing file
-                    self.logger.warning(f'File for episode {episode.id} already missing: {file_path}')
+                    self.logger.warning(f'File for episode {episode.id} already missing: {episode.file_path}')
                 episode.file_path = None
                 episode.file_size = None
                 # Make sure prevent delete is turned off
@@ -1125,7 +1135,6 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             self._fail('No podcast_directory set in config, cannot index episodes')
         if self.index_file is None and not dry_run:
             self._fail('No index_file set in config, cannot write the episode index')
-        root = self.podcast_directory.resolve()
         query = self.db_session.query(PodcastEpisode, Podcast).\
             join(Podcast, PodcastEpisode.podcast_id == Podcast.id).\
             filter(PodcastEpisode.file_path != None).\
@@ -1135,32 +1144,30 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         feed_episodes = {}
         episode_count = 0
         for episode, podcast in query:
-            path = Path(episode.file_path)
-            if not path.is_file():
-                self.logger.warning(f'Episode {episode.id} file missing on disk, not indexing: {episode.file_path}')
-                continue
-            try:
-                relative_path = path.resolve().relative_to(root)
-            except ValueError:
+            relative_path = self.storage.public_key(episode.file_path)
+            if relative_path is None:
                 self.logger.warning(f'Episode {episode.id} file is outside the podcast directory, not indexing: {episode.file_path}')
                 continue
+            if not self.storage.exists(relative_path):
+                self.logger.warning(f'Episode {episode.id} file missing on disk, not indexing: {episode.file_path}')
+                continue
             date = episode.date.strftime('%Y-%m-%d') if episode.date else None
-            size = path.stat().st_size
-            content_type = utils.guess_content_type(path.name)
+            size = self.storage.size(relative_path)
+            content_type = utils.guess_content_type(PurePosixPath(relative_path).name)
             podcasts.setdefault(podcast.id, {'id': podcast.id, 'name': podcast.name, 'episodes': []})['episodes'].append({
                 'id': episode.id,
                 'title': episode.title,
                 'date': date,
                 'size': size,
                 'content_type': content_type,
-                'filename': utils.display_filename(podcast.name, date, episode.title, path.suffix),
-                'path': relative_path.as_posix(),
+                'filename': utils.display_filename(podcast.name, date, episode.title, PurePosixPath(relative_path).suffix),
+                'path': relative_path,
             })
             feed_podcasts[podcast.id] = {'id': podcast.id, 'name': podcast.name, 'artist_name': podcast.artist_name,
-                                         'image_source': self._image_path(podcast.image)}
+                                         'image_source': self._image_key(podcast.image)}
             feed_episodes.setdefault(podcast.id, []).append({
                 'id': episode.id, 'title': episode.title, 'date': episode.date, 'description': episode.description,
-                'path': relative_path.as_posix(), 'size': size, 'content_type': content_type,
+                'path': relative_path, 'size': size, 'content_type': content_type,
             })
             episode_count += 1
         now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -1205,10 +1212,9 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             used.add(filename)
         return filenames
 
-    @staticmethod
-    def _feed_images(feed_podcasts: dict, filenames: dict) -> dict[int, tuple[Path, str]]:
+    def _feed_images(self, feed_podcasts: dict, filenames: dict) -> dict[int, tuple[str, str]]:
         '''
-        Stored image and the name it is served under, for each podcast that has one on disk
+        Key of the stored image and the name it is served under, for each podcast that has one on disk
 
         The name carries a hash of the content, so replacing an image changes its url and a
         podcast app that caches by url fetches the new one
@@ -1218,9 +1224,9 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             source = podcast['image_source']
             if source is None:
                 continue
-            digest = sha256(source.read_bytes()).hexdigest()[:10]
+            digest = sha256(self.storage.read_bytes(source)).hexdigest()[:10]
             stem = filenames[podcast_id].removesuffix('.xml')
-            images[podcast_id] = (source, f'{stem}-{digest}{source.suffix}')
+            images[podcast_id] = (source, f'{stem}-{digest}{PurePosixPath(source).suffix}')
         return images
 
     def _write_feeds(self, feed_podcasts: dict, feed_episodes: dict, filenames: dict, image_files: dict, now: datetime) -> int:
@@ -1239,7 +1245,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             if podcast_id in image_files:
                 source, image_name = image_files[podcast_id]
                 if not (self.feeds_directory / image_name).is_file():
-                    utils.write_bytes_atomic(self.feeds_directory / image_name, source.read_bytes())
+                    utils.write_bytes_atomic(self.feeds_directory / image_name, self.storage.read_bytes(source))
                 wanted.add(image_name)
                 podcast['image_url'] = feeds.feed_url(self.feed_base_url, image_name)
             feed = feeds.build_feed(podcast, episodes, self.feed_base_url, now, filename)
