@@ -45,13 +45,13 @@ def _relative(value: str, root: Path) -> str | None:
 def _rewrite(convert):
     connection = op.get_bind()
     changed = 0
-    for table, column in PATH_COLUMNS:
-        rows = connection.execute(sa.text(f'SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL')).fetchall()
-        for row_id, value in rows:
+    for table_name, column_name in PATH_COLUMNS:
+        table = sa.table(table_name, sa.column('id'), sa.column(column_name))
+        column = table.c[column_name]
+        for row_id, value in connection.execute(sa.select(table.c.id, column).where(column.is_not(None))).fetchall():
             converted = convert(value)
             if converted is not None and converted != value:
-                connection.execute(sa.text(f'UPDATE {table} SET {column} = :value WHERE id = :id'),
-                                   {'value': converted, 'id': row_id})
+                connection.execute(sa.update(table).where(table.c.id == row_id).values({column_name: converted}))
                 changed += 1
     return changed
 
