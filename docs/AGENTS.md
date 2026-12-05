@@ -25,6 +25,15 @@ Three SQLAlchemy models: `Podcast`, `PodcastEpisode`, `PodcastTitleFilter`. Each
 **`hathor/database/migrate.py` and `hathor/database/migrations/`**
 Alembic, configured in code (no `alembic.ini`). `migrate(engine, logger)` runs in `HathorClient.__init__` on one connection, so an in memory sqlite database is migrated on the connection the client then uses (`env.py` reads it from `config.attributes['connection']`). An existing database without `alembic_version` is stamped `0001` only after `check_baseline` confirms the baseline tables and columns; otherwise it raises, because stamping a schema that is not the baseline would make later migrations fail halfway. Revisions are hand-reviewed and use `batch_alter_table`. `script.py.mako` carries the pylint pragma generated files need (alembic's `op` is a runtime proxy). See [DEVELOPMENT.md](DEVELOPMENT.md#database-migrations).
 
+**`hathor/storage.py` — `Storage`, `LocalStorage`**
+Every file the client reads or writes (episodes, artwork) goes through a `Storage`, addressed by a *key*: a posix path relative to `podcast_directory`. `Episode.file_path`, `Podcast.file_location` and `Podcast.image` hold keys. `LocalStorage` is the only backend; the interface is what an object store would implement (`put_file`, `write_bytes`, `read_bytes`, `exists`, `size`, `delete`, `delete_tree`, `move`, plus the key helpers `key_from_path`, `public_key`, `canonical`, `parent_key`, `join`). Rules that are easy to break:
+
+- **Never build a path from a row in `client.py`.** Ask the storage. A `Path(episode.file_path)` works only while the backend is the local disk.
+- **An absolute key is a file elsewhere on the local disk** (a podcast made with a `file_location` outside `podcast_directory`, or rows from before keys were relative). `LocalStorage` serves it; `public_key` returns None for it, which is how `episode_index` leaves it out, and a remote backend must refuse it.
+- **A download is staged, tagged, stored, and only then committed** (`_episode_download_one`). The staging directory is `scratch_directory/<podcast id>` if set, else `Storage.staging_path` (for `LocalStorage` the podcast's own directory, where `put_file` finds the file already in place and does nothing). `ensure_fits` measures the free space of that staging directory, so it is the scratch disk that has to be big enough. A storage with no `staging_path` and no `scratch_directory` fails the download with a message saying so.
+- **Index, feeds and OPML are not stored through `Storage`**: they are outputs for a web server on a shared volume (`index_file`, `feeds_directory`), written with `utils.write_file_atomic`. Only what they *read* (episode size, existence, artwork bytes) goes through the storage.
+- Migration `0003` turns absolute rows into keys using the `podcast_directory` that `migrate()` is given (through `config.attributes`), and a downgrade needs the same to go back. Rows outside it, or all rows when it is unset, are left alone.
+
 **`hathor/podcast/archive.py`**
 Archive backends behind `ArchiveInterface`. Three implementations:
 - `RSSManager` — parses RSS feeds via `feedparser`, downloads files via HTTP (`curl_download`)

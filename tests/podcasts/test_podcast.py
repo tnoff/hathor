@@ -9,7 +9,7 @@ from hathor.client import HathorClient
 from hathor.exc import HathorException
 from hathor.podcast.archive import RSSManager
 
-from tests.utils import temp_audio_file
+from tests.utils import fake_download, temp_audio_file
 
 mock_episode_data = [
     {
@@ -128,7 +128,7 @@ def test_podcast_update_file_location(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
@@ -146,7 +146,7 @@ def test_podcast_update_file_location_cross_device(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
@@ -166,16 +166,16 @@ def test_podcast_update_file_location_same_dir(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
-            podcast_dir = client.podcast_list()[0]['file_location']
+            # the stored location is relative to the podcast directory
+            podcast_dir = Path(tmp_dir) / client.podcast_list()[0]['file_location']
 
-            client.podcast_update_file_location(new_pod1['id'], Path(podcast_dir))
+            client.podcast_update_file_location(new_pod1['id'], podcast_dir)
             episode_list = client.episode_list()
-            assert str(podcast_dir) in str(episode_list[0]['file_path'])
-            assert Path(episode_list[0]['file_path']).exists()
+            assert (podcast_dir / Path(episode_list[0]['file_path']).name).exists()
 
 def test_podcast_update_file_location_move_failure(mocker):
     # A failed move leaves the podcast pointing at the dir the files are still in, so the
@@ -186,14 +186,14 @@ def test_podcast_update_file_location_move_failure(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
             original_dir = client.podcast_list()[0]['file_location']
 
             with TemporaryDirectory() as new_dir:
-                mocker.patch('hathor.client.move', side_effect=OSError('disk on fire'))
+                mocker.patch('hathor.storage.move', side_effect=OSError('disk on fire'))
                 with pytest.raises(OSError):
                     client.podcast_update_file_location(new_pod1['id'], Path(new_dir))
                 assert client.podcast_list()[0]['file_location'] == original_dir
@@ -205,7 +205,7 @@ def test_podcast_update_file_no_move(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
@@ -228,7 +228,7 @@ def test_podcast_delete(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
@@ -251,7 +251,7 @@ def test_podcast_delete_keep_files(mocker):
 
             new_pod1 = client.podcast_create('rss', '1234', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.episode_sync(include_podcasts=[new_pod1['id']])
             episode_list = client.episode_list(only_files=False)
             client.episode_download([episode_list[0]['id']])
@@ -282,7 +282,7 @@ def test_podcast_sync_download_episodes(mocker):
             client = HathorClient(podcast_directory=tmp_dir, google_api_key='foo')
             client.podcast_create('rss', 'foo', 'foo')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.podcast_sync()
             episode_list = client.episode_list()
             assert len(episode_list) == 2
@@ -293,7 +293,7 @@ def test_podcast_sync_max_allowed(mocker):
             client = HathorClient(podcast_directory=tmp_dir, google_api_key='foo')
             client.podcast_create('rss', 'foo', 'foo', max_allowed=1)
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.podcast_sync()
             episode_list = client.episode_list()
             assert len(episode_list) == 1
@@ -303,7 +303,7 @@ def test_podcast_sync_run_twice(mocker):
         with temp_audio_file() as temp_audio:
             client = HathorClient(podcast_directory=tmp_dir, google_api_key='foo')
             client.podcast_create('rss', 'foo', 'foo', max_allowed=1)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
             client.podcast_sync()
             episode_list = client.episode_list()
@@ -318,7 +318,7 @@ def test_podcast_sync_new_data(mocker):
         with temp_audio_file() as temp_audio:
             client = HathorClient(podcast_directory=tmp_dir, google_api_key='foo')
             client.podcast_create('rss', 'foo', 'foo', max_allowed=1)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
             client.podcast_sync()
             episode_list = client.episode_list()
@@ -335,7 +335,7 @@ def test_podcast_sync_new_data_with_prevent_delete(mocker):
         with temp_audio_file() as temp_audio:
             client = HathorClient(podcast_directory=tmp_dir, google_api_key='foo')
             client.podcast_create('rss', 'foo', 'foo', max_allowed=1)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
             client.podcast_sync()
             episode_list = client.episode_list()
@@ -361,7 +361,7 @@ def test_podcast_sync_include(mocker):
             new_pod = client.podcast_create('rss', 'foo', 'foo')
             client.podcast_create('youtube', 'bar', 'bar')
             mocker.patch.object(RSSManager, 'broadcast_update', return_value=mock_episode_data)
-            mocker.patch.object(RSSManager, 'episode_download', return_value=(Path(temp_audio), 123))
+            mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(temp_audio))
             client.podcast_sync(include_podcasts=[new_pod['id']])
             episode_list = client.episode_list()
             assert len(episode_list) == 2

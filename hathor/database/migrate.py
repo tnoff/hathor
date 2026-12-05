@@ -32,18 +32,23 @@ def check_baseline(connection):
         if missing:
             raise HathorException(f'Table "{table}" is missing columns {sorted(missing)}, refusing to stamp it as the baseline schema')
 
-def migrate(engine, logger):
+def migrate(engine, logger, podcast_directory: Path | None = None):
     '''
     Bring the database up to the newest schema
 
     Empty database: run every migration
     Tables but no alembic_version (made by `create_all`, before migrations): stamp the baseline, then upgrade
     Otherwise: upgrade
+
+    podcast_directory is the library root. Revision 0003 needs it to turn the absolute paths in the
+    database into paths relative to it (and back again on a downgrade); without one it leaves them
     '''
     config = Config()
     config.set_main_option('script_location', str(MIGRATIONS_DIRECTORY))
     with engine.begin() as connection:
         config.attributes['connection'] = connection
+        config.attributes['podcast_directory'] = podcast_directory
+        config.attributes['logger'] = logger
         tables = set(inspect(connection).get_table_names())
         if 'alembic_version' not in tables and tables & set(BASELINE_COLUMNS):
             check_baseline(connection)

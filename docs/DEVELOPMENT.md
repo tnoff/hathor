@@ -83,6 +83,10 @@ Read the generated file before keeping it: autogenerate misses renames and const
 revision needs a test with real data in the table it changes. Never edit a revision that has been
 released; add a new one.
 
+A revision that has to rewrite data using configuration reads it from `config.attributes`, which
+`migrate()` fills (`podcast_directory`, `logger`; `0003` is the example), and its test seeds rows at
+the previous revision with `upgrade_to` before calling `migrate`.
+
 An unversioned database (made before migrations existed) is only stamped at `0001` if it has the
 baseline tables and columns, so `BASELINE_COLUMNS` in `migrate.py` must never change.
 

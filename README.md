@@ -68,6 +68,7 @@ hathor:
   plugins_directory: /plugins   # optional, load plugins from here instead of hathor/plugins/
   youtube_skip_shorts: true
   proxy: http://hathor-vpn:8888   # optional, see Egressing Through a VPN
+  scratch_directory: /scratch   # optional, see Where files are kept
   ytdlp_options:
     sleep_requests: 1
     sleep_interval: 2
@@ -79,6 +80,21 @@ logging:
   logging_file_backup_count: 5
   logging_file_max_bytes: 102400
 ```
+
+#### Where files are kept
+
+Episode files and podcast artwork live under `podcast_directory`, and the database holds each one's
+path **relative to it** (`my_show/2026-01-01.Episode_1.mp3`), so moving or remounting the library does
+not break the rows. A podcast created with `--file-location` outside `podcast_directory` keeps its
+absolute path, as before: it still works, but `hathor index` leaves it out, as it always has. Upgrading
+rewrites the existing rows once; rows outside `podcast_directory` are left as they are, and so is
+everything if `podcast_directory` is not set at that point.
+
+A download is written and tagged first and only then put in its place, and its row is saved last, so a
+failure never leaves a row pointing at a file that is not there. By default that happens in the
+podcast's own directory, so nothing is copied. With `scratch_directory`, each episode is downloaded
+under `<scratch_directory>/<podcast id>/` and moved into the library once it is tagged, which is the
+setup for a library on another filesystem.
 
 #### What is logged
 

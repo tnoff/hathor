@@ -13,6 +13,17 @@ def random_string(prefix: str = '', suffix: str = '', length: int = 10):
     tempy = ''.join(random.choice(chars) for _ in range(length))
     return prefix + tempy + suffix
 
+def fake_download(source, size=123):
+    '''
+    A stand in for a manager's episode_download: writes a copy of source where the real one
+    would (at the prefix it is given, in the directory the client downloads into)
+    '''
+    def download(_url, prefix):
+        target = Path(f'{prefix}{Path(source).suffix}')
+        copyfile(source, target)
+        return target, size
+    return download
+
 @contextmanager
 def temp_audio_file(suffix='.mp3'):
     src = FIXTURES_DIR / f'test_audio{suffix}'
