@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.19.0] - 2026-12-05
+
+### Changed
+
+- Episode files and podcast artwork are now addressed by paths relative to `podcast_directory` instead of absolute ones, so a library can be moved or remounted without breaking the database. Upgrading rewrites the existing rows once (rows outside `podcast_directory` keep their absolute path, and nothing is rewritten when `podcast_directory` is not set), and a download is now tagged before it is stored and its row saved last. A new optional `scratch_directory` setting downloads episodes somewhere else first. File access now goes through a storage interface, the groundwork for keeping the library in object storage.
+
 ## [2.18.0] - 2026-12-04
 
 ### Changed
