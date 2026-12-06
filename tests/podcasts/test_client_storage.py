@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from hathor.client import HathorClient
+from hathor.exc import HathorException
 from hathor.database.tables import PodcastEpisode
 from hathor.podcast.archive import RSSManager
 from hathor.storage import LocalStorage
@@ -95,3 +96,29 @@ def test_podcast_update_file_location_to_a_relative_key(library, mocker):
         assert client.podcast_list()[0]['file_location'] == 'bar'
         assert client.episode_list()[0]['file_path'] == 'bar/2024-12-07.Episode_0.mp3'
         assert not (library / 'foo').exists()
+
+def test_object_storage_needs_a_scratch_directory(library, bucket):
+    with pytest.raises(HathorException, match='needs scratch_directory'):
+        HathorClient(podcast_directory=library, object_storage={'bucket': 'media'})
+    assert not bucket.calls
+
+@pytest.mark.usefixtures('bucket')
+def test_object_storage_and_storage_are_exclusive(library, tmp_path):
+    with pytest.raises(HathorException, match='not both'):
+        HathorClient(podcast_directory=library, scratch_directory=tmp_path / 'scratch',
+                     object_storage={'bucket': 'media'}, storage=LocalStorage(library))
+
+def test_an_episode_is_downloaded_to_scratch_uploaded_and_deleted_from_the_bucket(library, tmp_path, bucket, mocker):
+    scratch = tmp_path / 'scratch'
+    with temp_audio_file() as audio, HathorClient(podcast_directory=library, scratch_directory=scratch,
+                                                  object_storage={'bucket': 'media', 'prefix': 'hathor'}) as client:
+        pod = synced(client, mocker, audio)
+        assert pod['file_location'] == 'foo'
+        client.episode_download([1])
+        key = 'foo/2024-12-07.Episode_0.mp3'
+        assert client.episode_list()[0]['file_path'] == key
+        assert list(bucket.objects) == [f'hathor/{key}']
+        assert not list(library.rglob('*.mp3'))
+        assert not list(scratch.rglob('*.mp3'))
+        client.episode_delete_file([1])
+        assert not bucket.objects

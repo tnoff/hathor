@@ -69,6 +69,10 @@ hathor:
   youtube_skip_shorts: true
   proxy: http://hathor-vpn:8888   # optional, see Egressing Through a VPN
   scratch_directory: /scratch   # optional, see Where files are kept
+  object_storage:               # optional, keep files in a bucket, see Keeping files in a bucket
+    bucket: my-media
+    prefix: hathor
+    endpoint: http://127.0.0.1:8080
   ytdlp_options:
     sleep_requests: 1
     sleep_interval: 2
@@ -95,6 +99,34 @@ failure never leaves a row pointing at a file that is not there. By default that
 podcast's own directory, so nothing is copied. With `scratch_directory`, each episode is downloaded
 under `<scratch_directory>/<podcast id>/` and moved into the library once it is tagged, which is the
 setup for a library on another filesystem.
+
+#### Keeping files in a bucket
+
+With `object_storage`, episode files and podcast artwork are kept in a bucket of an S3-compatible store
+(Oracle Object Storage's S3 API, MinIO, an `rclone serve s3` gateway) instead of under `podcast_directory`.
+The database holds the same relative keys; they are the object names under `prefix`.
+
+| Option | |
+|---|---|
+| `bucket` | required |
+| `prefix` | where the library starts in the bucket (default: the top) |
+| `endpoint`, `region` | optional; override `AWS_ENDPOINT_URL_S3` and `AWS_REGION` |
+
+Credentials are never in the config. They come from the environment, under the names the AWS SDKs use:
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (or a credentials file named by
+`AWS_SHARED_CREDENTIALS_FILE` and `AWS_PROFILE`), `AWS_SESSION_TOKEN`, `AWS_REGION` and
+`AWS_ENDPOINT_URL_S3`. The rest, such as `AWS_MAX_ATTEMPTS`, `S3_CONNECT_TIMEOUT` and the proxy variables,
+are in the [s3-client README](https://github.com/tnoff/s3-client#configuration).
+
+`scratch_directory` is required, since yt-dlp and ffmpeg need a filesystem: each episode is downloaded and
+tagged there, uploaded, and then removed from scratch, and its row is saved last, so a failed upload leaves
+no row pointing at nothing. `podcast_directory` is still what a podcast's default location and an absolute
+`--file-location` are worked out against.
+
+Limits of this first version: a podcast whose rows hold an absolute path (outside `podcast_directory`)
+cannot be served from a bucket, so move those first; renaming or moving an episode downloads and uploads it
+again, as S3 has no rename; the index, feeds and OPML are still written to local files; and existing
+files are not copied into the bucket for you.
 
 #### What is logged
 

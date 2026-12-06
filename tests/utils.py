@@ -6,6 +6,8 @@ import os
 import random
 import string
 
+from s3_client import ObjectInfo, ObjectStorageException, S3RequestError
+
 FIXTURES_DIR = Path(__file__).parent / 'fixtures'
 
 def random_string(prefix: str = '', suffix: str = '', length: int = 10):
@@ -73,3 +75,48 @@ class FakeYoutubeDL():
     @contextmanager
     def opened(self, _options=None):
         yield self
+
+
+class FakeBucket:
+    '''
+    An in-memory bucket behind the s3-client functions hathor.storage calls
+    '''
+    def __init__(self):
+        self.objects = {}
+        self.calls = []
+
+    def upload_file(self, bucket, path, name, config=None):
+        self.calls.append(('upload_file', bucket, name, config))
+        self.objects[name] = Path(path).read_bytes()
+
+    def put_bytes(self, bucket, name, data, config=None):
+        self.calls.append(('put_bytes', bucket, name, config))
+        self.objects[name] = data
+
+    def get_bytes(self, bucket, name, config=None):
+        self.calls.append(('get_bytes', bucket, name, config))
+        if name not in self.objects:
+            error = ObjectStorageException(f'Error downloading object: {name}')
+            error.__cause__ = S3RequestError('GET returned 404 NoSuchKey', status=404, code='NoSuchKey')
+            raise error
+        return self.objects[name]
+
+    def head_object(self, bucket, name, config=None):
+        self.calls.append(('head_object', bucket, name, config))
+        if name not in self.objects:
+            return None
+        return ObjectInfo(size=len(self.objects[name]), etag='x', last_modified=None, content_type=None)
+
+    def get_file(self, bucket, name, path, config=None):
+        self.calls.append(('get_file', bucket, name, config))
+        Path(path).write_bytes(self.objects[name])
+        return True
+
+    def list_objects(self, bucket, prefix, config=None):
+        self.calls.append(('list_objects', bucket, prefix, config))
+        return [{'key': name} for name in sorted(self.objects) if name.startswith(prefix)]
+
+    def delete_file(self, bucket, name, config=None):
+        self.calls.append(('delete_file', bucket, name, config))
+        del self.objects[name]
+        return True

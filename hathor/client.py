@@ -28,7 +28,7 @@ from hathor import telemetry
 from hathor.telemetry import TRACER
 from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, InsufficientSpace, SyncFailure
 from hathor.podcast.archive import ARCHIVE_TYPES, VALID_ARCHIVE_KEYS
-from hathor.storage import LocalStorage, Storage
+from hathor.storage import LocalStorage, S3Storage, Storage
 from hathor import utils
 
 # Where podcast artwork is kept, under the podcast directory
@@ -149,7 +149,8 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                  feed_base_url: str | None = None,
                  proxy: str | None = None,
                  scratch_directory: Path | None = None,
-                 storage: Storage | None = None):
+                 storage: Storage | None = None,
+                 object_storage: dict | None = None):
         '''
         Initialize the hathor client
         podcast_directory               :   Directory where new podcasts will be placed by default
@@ -171,12 +172,21 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         scratch_directory               :   Where episodes are downloaded and tagged before they are stored. Defaults to the
                                             podcast's own directory, which for local storage means nothing is copied afterwards
         storage                         :   Where episode files and artwork are kept. Defaults to LocalStorage on podcast_directory
+        object_storage                  :   Keep them in a bucket instead: bucket, prefix, endpoint and region (the last three
+                                            optional). Credentials come from the environment, see the README. Needs scratch_directory,
+                                            and not storage
         '''
         self.podcast_directory = None
         if podcast_directory:
             self.podcast_directory = Path(podcast_directory)
-        self.storage = storage or LocalStorage(self.podcast_directory)
         self.scratch_directory = Path(scratch_directory) if scratch_directory else None
+        if object_storage:
+            if storage:
+                raise HathorException('Give storage or object_storage, not both')
+            if self.scratch_directory is None:
+                raise HathorException('object_storage needs scratch_directory: episodes are downloaded and tagged there before they are uploaded')
+            storage = S3Storage.from_options(object_storage, root=self.podcast_directory, scratch=self.scratch_directory)
+        self.storage = storage or LocalStorage(self.podcast_directory)
         self.datetime_output_format = datetime_output_format
         self.logger = logger or utils.setup_logger('Hathor')
         # With OTEL_* set in the environment, also exports this logger's records

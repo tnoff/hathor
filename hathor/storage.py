@@ -1,6 +1,14 @@
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from posixpath import normpath
 from shutil import move
+from tempfile import TemporaryDirectory
+
+from s3_client import (
+    ObjectStorageException, S3Config, S3RequestError, config_from_env, delete_file, get_bytes, get_file, head_object,
+    list_objects, put_bytes, upload_file,
+)
 
 from hathor.exc import HathorException
 from hathor import utils
@@ -220,3 +228,142 @@ class LocalStorage(Storage):
 
     def move(self, source: str, destination: str):
         self.put_file(self.path(source), destination)
+
+
+class S3Storage(Storage):
+    '''
+    Files in a bucket of an S3-compatible store, through the s3-client package
+
+    Keys are the same relative posix paths LocalStorage uses, under `prefix` in the bucket. A key that is
+    not inside the library (an absolute path, or one that climbs out with `..`) is a file on a local
+    disk, which this backend cannot serve: public_key says None for it, and anything that would store
+    one raises. Nothing is staged in a directory of the store, so downloads need a scratch directory
+
+    bucket  : Bucket name
+    prefix  : Where the library starts in the bucket, "" for the top
+    root    : The library directory a user's absolute path is relative to, the client's podcast_directory.
+              None when there is none, in which case only relative paths can be keys
+    scratch : Where a move stages the file, since a move is a download and an upload. The system temp
+              directory when None
+    config  : s3-client configuration; read from the environment (AWS_ACCESS_KEY_ID and the rest) when None
+    '''
+    def __init__(self, bucket: str, prefix: str = '', root: Path | None = None,
+                 scratch: Path | None = None, config: S3Config | None = None):
+        if not bucket:
+            raise HathorException('Object storage needs a bucket')
+        self.bucket = bucket
+        self.prefix = prefix.strip('/')
+        self.root = Path(root) if root else None
+        self.scratch = Path(scratch) if scratch else None
+        self.config = config
+
+    @classmethod
+    def from_options(cls, options: dict, root: Path | None = None, scratch: Path | None = None) -> 'S3Storage':
+        '''
+        Build from the `object_storage` section of the config: bucket, prefix (optional), endpoint and
+        region (optional, over AWS_ENDPOINT_URL_S3 and AWS_REGION in the environment)
+        '''
+        unknown = set(options) - {'bucket', 'prefix', 'endpoint', 'region'}
+        if unknown:
+            raise HathorException(f'Unknown object_storage options: {sorted(unknown)}')
+        config = config_from_env()
+        overrides = {name: options[name] for name in ('endpoint', 'region') if options.get(name)}
+        if overrides:
+            config = replace(config, **overrides)
+        return cls(options.get('bucket'), prefix=options.get('prefix') or '', root=root, scratch=scratch, config=config)
+
+    def _object(self, key: str) -> str:
+        '''
+        The object name for a key
+        '''
+        public = self.public_key(key)
+        if public is None or public == '.':
+            raise HathorException(f'Key {key} is not inside the library, object storage cannot hold it')
+        return f'{self.prefix}/{public}' if self.prefix else public
+
+    def key_from_path(self, path: Path) -> str:
+        path = Path(path)
+        if path.is_absolute() and self.root is not None:
+            try:
+                return path.resolve().relative_to(self.root.resolve()).as_posix()
+            except ValueError:
+                pass
+        if path.is_absolute():
+            return str(path)
+        return self.public_key(path.as_posix()) or path.as_posix()
+
+    def public_key(self, key: str) -> str | None:
+        if PurePosixPath(key).is_absolute():
+            return None
+        normal = normpath(key)
+        if normal == '..' or normal.startswith('../'):
+            return None
+        return normal
+
+    def canonical(self, key: str) -> str:
+        return self.public_key(key) or key
+
+    def parent_key(self, key: str) -> str:
+        return str(PurePosixPath(self.canonical(key)).parent)
+
+    def ensure_directory(self, key: str):
+        '''
+        Nothing to make: a bucket has no directories
+        '''
+
+    def staging_path(self, directory: str) -> Path | None:
+        return None
+
+    def put_file(self, source: Path, key: str):
+        upload_file(self.bucket, Path(source), self._object(key), config=self.config)
+        Path(source).unlink()
+
+    def write_bytes(self, key: str, data: bytes):
+        put_bytes(self.bucket, self._object(key), data, config=self.config)
+
+    def read_bytes(self, key: str) -> bytes:
+        try:
+            return get_bytes(self.bucket, self._object(key), config=self.config)
+        except ObjectStorageException as error:
+            # The client wraps the request error, which is where the status is
+            cause = error.__cause__
+            if isinstance(cause, S3RequestError) and cause.status == 404:
+                raise FileNotFoundError(key) from error
+            raise
+
+    def exists(self, key: str) -> bool:
+        public = self.public_key(key)
+        if public is None:
+            return False
+        return head_object(self.bucket, self._object(public), config=self.config) is not None
+
+    def size(self, key: str) -> int:
+        info = head_object(self.bucket, self._object(key), config=self.config)
+        if info is None:
+            raise FileNotFoundError(key)
+        return info.size
+
+    def delete(self, key: str):
+        # Checked first: a store may answer a delete of a missing object with success
+        if not self.exists(key):
+            raise FileNotFoundError(key)
+        delete_file(self.bucket, self._object(key), config=self.config)
+
+    def delete_tree(self, key: str):
+        for item in list_objects(self.bucket, f'{self._object(key)}/', config=self.config):
+            delete_file(self.bucket, item['key'], config=self.config)
+
+    def move(self, source: str, destination: str):
+        # No rename in S3, and the client has no server side copy: download, upload, then delete
+        source_object, destination_object = self._object(source), self._object(destination)
+        if source_object == destination_object:
+            return
+        if head_object(self.bucket, source_object, config=self.config) is None:
+            raise FileNotFoundError(source)
+        if self.scratch is not None:
+            self.scratch.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=self.scratch) as staging:
+            staged = Path(staging) / PurePosixPath(source_object).name
+            get_file(self.bucket, source_object, staged, config=self.config)
+            upload_file(self.bucket, staged, destination_object, config=self.config)
+        delete_file(self.bucket, source_object, config=self.config)
