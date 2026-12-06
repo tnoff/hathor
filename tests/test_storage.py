@@ -1,4 +1,6 @@
 
+from datetime import datetime, timezone
+
 import pytest
 
 from hathor.exc import HathorException
@@ -109,12 +111,15 @@ def test_existing_answers_for_many_keys_at_once(storage):
     assert storage.existing(['show/a.mp3', 'show/missing.mp3', 'show']) == {'show/a.mp3': 5}
     assert storage.existing([]) == {}
 
-def test_list_keys_and_location(storage, root):
+def test_list_files_and_location(storage, root):
     storage.write_bytes('feeds/b.xml', b'x')
     storage.write_bytes('feeds/sub/a.xml', b'x')
     storage.write_bytes('other/c.xml', b'x')
-    assert storage.list_keys('feeds') == ['feeds/b.xml', 'feeds/sub/a.xml']
-    assert storage.list_keys('nothing') == []
+    listing = storage.list_files('feeds')
+    assert list(listing) == ['feeds/b.xml', 'feeds/sub/a.xml']
+    assert all(modified.tzinfo is not None and abs((datetime.now(timezone.utc) - modified).total_seconds()) < 60 for modified in listing.values())
+    assert storage.list_files('nothing') == {}
+    assert list(storage.list_files('')) == ['feeds/b.xml', 'feeds/sub/a.xml', 'other/c.xml']
     assert storage.location('feeds/b.xml') == str(root / 'feeds' / 'b.xml')
 
 def test_local_outputs_write_into_the_two_directories(tmp_path):

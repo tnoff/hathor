@@ -1,6 +1,6 @@
 # pylint: disable=too-many-lines
 # HathorClient is one class by design; the sync failure handling pushed it just past 1000 lines
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
@@ -28,7 +28,7 @@ from hathor import telemetry
 from hathor.telemetry import TRACER
 from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, InsufficientSpace, SyncFailure
 from hathor.podcast.archive import ARCHIVE_TYPES, VALID_ARCHIVE_KEYS
-from hathor.storage import LocalOutputs, LocalStorage, S3Storage, Storage, StoredOutputs
+from hathor.storage import OUTPUT_DIRECTORY, LocalOutputs, LocalStorage, S3Storage, Storage, StoredOutputs
 from hathor import utils
 
 # Where podcast artwork is kept, under the podcast directory
@@ -1215,6 +1215,51 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         if self.write_feeds:
             summary['feeds'] = self._write_feeds(feed_podcasts, feed_episodes, filenames, image_files, now)
         return summary
+
+    @run_plugins
+    def storage_orphans(self, delete: bool = False, min_age_hours: float = 24) -> dict:
+        '''
+        Find the files in the bucket that no episode or podcast image refers to: what a crashed
+        upload leaves behind, since a file is uploaded before its row is saved, or what is left
+        of an image that was replaced. Only a bucket: a local library may hold files that are not
+        hathor's. The `.hathor/` directory (index and feeds) is never an orphan
+
+        A file written less than min_age_hours ago is left alone however it looks, as it may be an
+        upload a running sync has not saved the row for yet
+
+        delete          :   Remove the orphans instead of only listing them. Refused when the database
+                            refers to no file at all, which more likely means the wrong database than
+                            a bucket of nothing but orphans
+        min_age_hours   :   How old a file has to be to count
+
+        Returns: dict with the orphans (key, size, modified), how many files were too new to judge, and how many were deleted
+        '''
+        if not self.storage.holds_outputs:
+            self._fail('Orphans are only looked for in a bucket (object_storage): a local library may hold files that are not hathor\'s')
+        referenced = {self.storage.public_key(file_path) for file_path, in
+                      self.db_session.query(PodcastEpisode.file_path).filter(PodcastEpisode.file_path != None)}
+        referenced |= {self.storage.public_key(image) for image, in
+                       self.db_session.query(Podcast.image).filter(Podcast.image != None)}
+        referenced.discard(None)
+        if delete and not referenced:
+            self._fail('The database refers to no file, so every file in the bucket would count as an orphan. Not deleting')
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=min_age_hours)
+        orphans, too_new = [], 0
+        for key, modified in self.storage.list_files('').items():
+            if key in referenced or key.startswith(f'{OUTPUT_DIRECTORY}/'):
+                continue
+            if modified > cutoff:
+                too_new += 1
+                continue
+            orphans.append({'key': key, 'size': self.storage.size(key), 'modified': modified.isoformat()})
+        deleted = 0
+        if delete:
+            for orphan in orphans:
+                self.storage.delete(orphan['key'])
+                self.logger.info(f'Removed orphan {orphan["key"]}')
+                deleted += 1
+        self.logger.info(f'Found {len(orphans)} orphans, {too_new} too new to judge, removed {deleted}')
+        return {'orphans': orphans, 'too_new': too_new, 'deleted': deleted}
 
     @staticmethod
     def _feed_filenames(feed_podcasts: dict) -> dict[int, str]:
