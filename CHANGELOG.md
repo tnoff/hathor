@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.0] - 2026-12-06
+
+### Changed
+
+- Added an optional object-storage backend: with `object_storage` (`bucket`, optional `prefix`, `endpoint` and `region`) in the config, episode files and podcast artwork are kept in a bucket of an S3-compatible store through the new `s3-client` dependency, with credentials from the environment. It needs `scratch_directory`: episodes are downloaded and tagged there, uploaded, and the row is saved last. Local storage stays the default and nothing changes without the option. Index, feeds and OPML are still local files, and existing files are not copied into a bucket.
+
 ## [2.19.0] - 2026-12-05
 
 ### Changed
