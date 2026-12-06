@@ -28,7 +28,7 @@ from hathor import telemetry
 from hathor.telemetry import TRACER
 from hathor.exc import AudioFileException, EpisodeNotReady, HathorException, InsufficientSpace, SyncFailure
 from hathor.podcast.archive import ARCHIVE_TYPES, VALID_ARCHIVE_KEYS
-from hathor.storage import LocalStorage, S3Storage, Storage
+from hathor.storage import LocalOutputs, LocalStorage, S3Storage, Storage, StoredOutputs
 from hathor import utils
 
 # Where podcast artwork is kept, under the podcast directory
@@ -165,9 +165,11 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         proxy                           :   Proxy url (http://host:port) for rss feeds, episode media, artwork,
                                             the youtube shorts check and yt-dlp. The youtube, google and twitch
                                             APIs are not sent through it
-        index_file                      :   Where `episode_index` writes the index of episode files
+        index_file                      :   Where `episode_index` writes the index of episode files. Not with object_storage, which
+                                            keeps the index in the bucket
         plugins_directory               :   Load plugins from this directory instead of the package's hathor/plugins/
-        feeds_directory                 :   Where `episode_index` also writes an rss feed per podcast and an opml file. Owned by hathor
+        feeds_directory                 :   Where `episode_index` also writes an rss feed per podcast and an opml file. Owned by hathor.
+                                            Not with object_storage, which writes feeds to the bucket when feed_base_url is set
         feed_base_url                   :   Where the library is served, such as https://example.com/hathor/<token>. Required with feeds_directory
         scratch_directory               :   Where episodes are downloaded and tagged before they are stored. Defaults to the
                                             podcast's own directory, which for local storage means nothing is copied afterwards
@@ -187,6 +189,8 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                 raise HathorException('object_storage needs scratch_directory: episodes are downloaded and tagged there before they are uploaded')
             storage = S3Storage.from_options(object_storage, root=self.podcast_directory, scratch=self.scratch_directory)
         self.storage = storage or LocalStorage(self.podcast_directory)
+        if self.storage.holds_outputs and (index_file or feeds_directory):
+            raise HathorException('index_file and feeds_directory are for local storage: with a bucket the index and feeds are kept in it')
         self.datetime_output_format = datetime_output_format
         self.logger = logger or utils.setup_logger('Hathor')
         # With OTEL_* set in the environment, also exports this logger's records
@@ -211,15 +215,15 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         self.ytdlp_options = ytdlp_options or {}
         self.youtube_skip_shorts = youtube_skip_shorts
         self.proxy = proxy
-        self.index_file = Path(index_file) if index_file else None
+        self.outputs = StoredOutputs(self.storage) if self.storage.holds_outputs else LocalOutputs(index_file, feeds_directory)
         self._archive_managers = {}
 
         self.plugins = load_plugins(plugins_directory, self.logger)
 
         # Last, so a bad value fails with every attribute __del__ needs already in place
-        self.feeds_directory = Path(feeds_directory) if feeds_directory else None
         self.feed_base_url = feed_base_url.rstrip('/') if feed_base_url else None
-        if self.feeds_directory and not self.feed_base_url:
+        self.write_feeds = bool(feeds_directory) or (self.storage.holds_outputs and bool(self.feed_base_url))
+        if self.write_feeds and not self.feed_base_url:
             self._fail('feeds_directory needs feed_base_url: an rss feed has to link to its episodes with absolute urls')
 
     def close(self):
@@ -1137,32 +1141,37 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         a podcasts.opml listing them, and removes feed files of podcasts that no longer have any.
         The index then names each podcast's feed, and the opml, relative to feed_base_url
 
+        With object_storage the index and feeds are objects under `.hathor/` in the bucket
+        (index.json and feeds/), and feeds are written when feed_base_url is set
+
         dry_run              :   Return the index instead of writing it
 
         Returns: the index if dry_run, otherwise a dict summarizing what was written
         '''
         if self.podcast_directory is None:
             self._fail('No podcast_directory set in config, cannot index episodes')
-        if self.index_file is None and not dry_run:
+        if self.outputs.index_location is None and not dry_run:
             self._fail('No index_file set in config, cannot write the episode index')
         query = self.db_session.query(PodcastEpisode, Podcast).\
             join(Podcast, PodcastEpisode.podcast_id == Podcast.id).\
             filter(PodcastEpisode.file_path != None).\
             order_by(Podcast.name, desc(PodcastEpisode.date))
+        rows = [(episode, podcast, self.storage.public_key(episode.file_path)) for episode, podcast in query]
+        # One call for all of them: against a bucket that is a listing rather than a request per episode
+        sizes = self.storage.existing([key for _, _, key in rows if key is not None])
         podcasts = {}
         feed_podcasts = {}
         feed_episodes = {}
         episode_count = 0
-        for episode, podcast in query:
-            relative_path = self.storage.public_key(episode.file_path)
+        for episode, podcast, relative_path in rows:
             if relative_path is None:
                 self.logger.warning(f'Episode {episode.id} file is outside the podcast directory, not indexing: {episode.file_path}')
                 continue
-            if not self.storage.exists(relative_path):
+            if relative_path not in sizes:
                 self.logger.warning(f'Episode {episode.id} file missing on disk, not indexing: {episode.file_path}')
                 continue
             date = episode.date.strftime('%Y-%m-%d') if episode.date else None
-            size = self.storage.size(relative_path)
+            size = sizes[relative_path]
             content_type = utils.guess_content_type(PurePosixPath(relative_path).name)
             podcasts.setdefault(podcast.id, {'id': podcast.id, 'name': podcast.name, 'episodes': []})['episodes'].append({
                 'id': episode.id,
@@ -1186,7 +1195,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             'podcasts': list(podcasts.values()),
         }
         filenames, image_files = {}, {}
-        if self.feeds_directory:
+        if self.write_feeds:
             filenames = self._feed_filenames(feed_podcasts)
             image_files = self._feed_images(feed_podcasts, filenames)
             for podcast_id, entry in podcasts.items():
@@ -1196,14 +1205,14 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             index['opml'] = f'feeds/{feeds.OPML_FILENAME}'
         if dry_run:
             return index
-        utils.write_file_atomic(self.index_file, json.dumps(index, indent=2))
-        self.logger.info(f'Wrote index of {episode_count} episodes to {self.index_file}')
+        self.outputs.write_index(json.dumps(index, indent=2).encode('utf-8'))
+        self.logger.info(f'Wrote index of {episode_count} episodes to {self.outputs.index_location}')
         summary = {
-            'index_file': str(self.index_file),
+            'index_file': self.outputs.index_location,
             'podcasts': len(podcasts),
             'episodes': episode_count,
         }
-        if self.feeds_directory:
+        if self.write_feeds:
             summary['feeds'] = self._write_feeds(feed_podcasts, feed_episodes, filenames, image_files, now)
         return summary
 
@@ -1247,27 +1256,26 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         Returns: number of feeds written
         '''
-        self.feeds_directory.mkdir(parents=True, exist_ok=True)
         wanted, listing = set(), []
         for podcast_id, episodes in feed_episodes.items():
             filename = filenames[podcast_id]
             podcast = dict(feed_podcasts[podcast_id])
             if podcast_id in image_files:
                 source, image_name = image_files[podcast_id]
-                if not (self.feeds_directory / image_name).is_file():
-                    utils.write_bytes_atomic(self.feeds_directory / image_name, self.storage.read_bytes(source))
+                if not self.outputs.has_feed_file(image_name):
+                    self.outputs.write_feed_file(image_name, self.storage.read_bytes(source))
                 wanted.add(image_name)
                 podcast['image_url'] = feeds.feed_url(self.feed_base_url, image_name)
             feed = feeds.build_feed(podcast, episodes, self.feed_base_url, now, filename)
-            utils.write_file_atomic(self.feeds_directory / filename, feed.decode('utf-8'))
+            self.outputs.write_feed_file(filename, feed)
             wanted.add(filename)
             listing.append({'name': feed_podcasts[podcast_id]['name'], 'filename': filename})
         opml = feeds.build_opml(listing, self.feed_base_url, now)
-        utils.write_file_atomic(self.feeds_directory / feeds.OPML_FILENAME, opml.decode('utf-8'))
+        self.outputs.write_feed_file(feeds.OPML_FILENAME, opml)
         wanted.add(feeds.OPML_FILENAME)
-        for existing in self.feeds_directory.iterdir():
-            if existing.is_file() and existing.suffix in ('.xml', '.opml', *artwork.IMAGE_EXTENSIONS) and existing.name not in wanted:
-                self.logger.info(f'Removing feed file no longer wanted: {existing.name}')
-                existing.unlink()
-        self.logger.info(f'Wrote {len(listing)} feeds to {self.feeds_directory}')
+        for existing in self.outputs.feed_files():
+            if PurePosixPath(existing).suffix in ('.xml', '.opml', *artwork.IMAGE_EXTENSIONS) and existing not in wanted:
+                self.logger.info(f'Removing feed file no longer wanted: {existing}')
+                self.outputs.delete_feed_file(existing)
+        self.logger.info(f'Wrote {len(listing)} feeds')
         return len(listing)

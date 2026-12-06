@@ -184,3 +184,36 @@ def test_the_configured_endpoint_is_passed_to_every_call(bucket, library):
     storage.write_bytes('a.txt', b'x')
     storage.exists('a.txt')
     assert {call[3].endpoint for call in bucket.calls} == {'http://store:9000'}
+
+def test_existing_is_one_listing_whatever_the_number_of_keys(storage, bucket):
+    storage.write_bytes('show/a.mp3', b'12345')
+    storage.write_bytes('show/b.mp3', b'1')
+    bucket.objects['elsewhere/c.mp3'] = b'x'
+    bucket.calls.clear()
+    assert storage.existing(['show/a.mp3', 'show/gone.mp3', 'show/b.mp3']) == {'show/a.mp3': 5, 'show/b.mp3': 1}
+    assert [call[0] for call in bucket.calls] == ['list_objects']
+    assert storage.existing([]) == {}
+    assert len(bucket.calls) == 1
+
+def test_existing_without_a_prefix_lists_the_whole_bucket(library, bucket):
+    storage = S3Storage('media', root=library)
+    storage.write_bytes('a.mp3', b'12')
+    assert storage.existing(['a.mp3']) == {'a.mp3': 2}
+    assert bucket.calls[-1][2] == ''
+
+def test_list_keys_are_relative_to_the_library(storage, bucket):
+    storage.write_bytes('feeds/b.xml', b'x')
+    storage.write_bytes('feeds/a.xml', b'x')
+    storage.write_bytes('other/c.xml', b'x')
+    bucket.objects['hathor/feeds/folder/'] = b''
+    assert storage.list_keys('feeds') == ['feeds/a.xml', 'feeds/b.xml']
+    assert storage.list_keys('nothing') == []
+
+def test_location_is_an_address(storage):
+    assert storage.location('show/a.mp3') == 's3://media/hathor/show/a.mp3'
+
+def test_bytes_are_stored_with_a_content_type_from_the_name(storage, bucket):
+    storage.write_bytes('.hathor/index.json', b'{}')
+    storage.write_bytes('.hathor/feeds/podcasts.opml', b'<opml/>')
+    assert bucket.content_types == {'hathor/.hathor/index.json': 'application/json',
+                                    'hathor/.hathor/feeds/podcasts.opml': 'text/x-opml'}

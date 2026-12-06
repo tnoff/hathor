@@ -125,8 +125,14 @@ no row pointing at nothing. `podcast_directory` is still what a podcast's defaul
 
 Limits of this first version: a podcast whose rows hold an absolute path (outside `podcast_directory`)
 cannot be served from a bucket, so move those first; renaming or moving an episode downloads and uploads it
-again, as S3 has no rename; the index, feeds and OPML are still written to local files; and existing
-files are not copied into the bucket for you.
+again, as S3 has no rename; and existing files are not copied into the bucket for you.
+
+The index, feeds and OPML (see Episode Index) are kept in the bucket too, as objects under
+`.hathor/` in the library: `.hathor/index.json` and `.hathor/feeds/`. With a bucket, `index_file` and
+`feeds_directory` are refused, the index is always written, and feeds are written when `feed_base_url`
+is set. Serve `<feed_base_url>/feeds/` from `.hathor/feeds/` and `<feed_base_url>/files/` from the top of
+the library. The index checks which episode files exist with one listing of the library rather than a
+request for each.
 
 #### What is logged
 
@@ -491,6 +497,7 @@ hathor:
 episode files below it with absolute URLs, so it has to be what a phone can reach. Serve
 `feeds_directory` at `<feed_base_url>/feeds/` and the library at `<feed_base_url>/files/`, and subscribe
 to `<feed_base_url>/feeds/<podcast>.xml` (or import `<feed_base_url>/feeds/podcasts.opml`).
+With `object_storage` there is no `feeds_directory`; see Keeping files in a bucket.
 
 - Only podcasts with at least one episode on disk get a feed, and a feed lists exactly the episodes in
   the index (newest first, files that exist under `podcast_directory`).

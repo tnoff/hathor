@@ -83,14 +83,16 @@ class FakeBucket:
     '''
     def __init__(self):
         self.objects = {}
+        self.content_types = {}
         self.calls = []
 
     def upload_file(self, bucket, path, name, config=None):
         self.calls.append(('upload_file', bucket, name, config))
         self.objects[name] = Path(path).read_bytes()
 
-    def put_bytes(self, bucket, name, data, config=None):
+    def put_bytes(self, bucket, name, data, config=None, content_type=None):
         self.calls.append(('put_bytes', bucket, name, config))
+        self.content_types[name] = content_type
         self.objects[name] = data
 
     def get_bytes(self, bucket, name, config=None):
@@ -114,7 +116,7 @@ class FakeBucket:
 
     def list_objects(self, bucket, prefix, config=None):
         self.calls.append(('list_objects', bucket, prefix, config))
-        return [{'key': name} for name in sorted(self.objects) if name.startswith(prefix)]
+        return [{'key': name, 'size': len(self.objects[name])} for name in sorted(self.objects) if name.startswith(prefix)]
 
     def delete_file(self, bucket, name, config=None):
         self.calls.append(('delete_file', bucket, name, config))
