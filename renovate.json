@@ -12,6 +12,16 @@
   ],
   "packageRules": [
     {
+      "description": "s3-client is a runtime dependency, so it must cut a release. The shared python preset only puts pep621 and dockerfile updates under the dev- prefix, and this pin is tracked by the custom.regex manager below, so without this rule it lands on a branch that ci.yml's bump-version job (gated on renovate/dev-*) skips.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "tnoff/s3-client"
+      ],
+      "additionalBranchPrefix": "dev-"
+    },
+    {
       "description": "OpenTelemetry moves as one unit. The sdk, the OTLP exporter and the instrumentation packages are released together and pin each other: the sdk requires opentelemetry-api==X and opentelemetry-semantic-conventions==Y, each instrumentation package requires the same semantic-conventions and opentelemetry-instrumentation==Y, and the exporter requires opentelemetry-proto==X and opentelemetry-sdk~=X. Bumping one without the rest does not resolve. The shared python preset already batches opentelemetry-* but only minor and patch, and together with unrelated libraries (click, requests, feedparser); this rule is applied after the preset's, so it replaces that group with one of its own that includes majors. The dev- branch prefix from the preset's base rule is left alone, so the update still cuts a release.",
       "matchManagers": [
         "pep621"
@@ -20,6 +30,19 @@
         "opentelemetry-*"
       ],
       "groupName": "opentelemetry"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Track the s3-client tarball pin (pep621 cannot version a plain archive URL)",
+      "customType": "regex",
+      "fileMatch": [
+        "(^|/)pyproject\\.toml$"
+      ],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>tnoff/s3-client)/archive/refs/tags/(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\\.tar\\.gz"
+      ],
+      "datasourceTemplate": "github-tags"
     }
   ]
 }
