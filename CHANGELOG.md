@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.21.0] - 2026-12-06
+
+### Changed
+
+- With `object_storage`, the episode index, rss feeds and OPML are now kept in the bucket too, as objects under `.hathor/` (`.hathor/index.json` and `.hathor/feeds/`), so a server no longer needs a shared volume to read them. `index_file` and `feeds_directory` are refused with a bucket, and feeds are written when `feed_base_url` is set. The index also checks which episode files exist with one listing of the library instead of a request per episode. Local storage is unchanged.
+
 ## [2.20.0] - 2026-12-06
 
 ### Changed
