@@ -248,7 +248,7 @@ def test_feeds_directory_requires_a_base_url(tmp_path):
         HathorClient(feeds_directory=tmp_path / 'feeds')
 
 def test_base_url_alone_is_harmless():
-    assert HathorClient(feed_base_url=BASE).feeds_directory is None
+    assert not HathorClient(feed_base_url=BASE).write_feeds
 
 def test_config_reaches_the_client(mocker):
     from click.testing import CliRunner                          # pylint: disable=import-outside-toplevel

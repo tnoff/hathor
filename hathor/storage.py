@@ -28,6 +28,10 @@ class Storage(ABC):
     can serve one; public_key tells such a key from one inside the root
     '''
 
+    # True when the index, feeds and OPML are kept in the store too, because there is no shared
+    # directory for a web server to read them from
+    holds_outputs = False
+
     @abstractmethod
     def key_from_path(self, path: Path) -> str:
         '''
@@ -118,6 +122,29 @@ class Storage(ABC):
     def size(self, key: str) -> int:
         '''
         Size in bytes
+        '''
+
+    @abstractmethod
+    def existing(self, keys: list[str]) -> dict[str, int]:
+        '''
+        Size of each of the keys that holds a file; the others are left out. One call for
+        any number of keys, so a library is checked with one listing instead of a request each
+
+        keys: Keys relative to the root
+        '''
+
+    @abstractmethod
+    def list_keys(self, prefix: str) -> list[str]:
+        '''
+        Every file under a directory key, as keys relative to the root
+
+        prefix: Directory key
+        '''
+
+    @abstractmethod
+    def location(self, key: str) -> str:
+        '''
+        Where a key is, for a log line or a summary: a path, or an s3:// address
         '''
 
     @abstractmethod
@@ -220,6 +247,24 @@ class LocalStorage(Storage):
     def size(self, key: str) -> int:
         return self.path(key).stat().st_size
 
+    def existing(self, keys: list[str]) -> dict[str, int]:
+        found = {}
+        for key in keys:
+            path = self.path(key)
+            if path.is_file():
+                found[key] = path.stat().st_size
+        return found
+
+    def list_keys(self, prefix: str) -> list[str]:
+        directory = self.path(prefix)
+        if not directory.is_dir():
+            return []
+        root = self.root.resolve()
+        return sorted(path.resolve().relative_to(root).as_posix() for path in directory.rglob('*') if path.is_file())
+
+    def location(self, key: str) -> str:
+        return str(self.path(key))
+
     def delete(self, key: str):
         self.path(key).unlink()
 
@@ -247,6 +292,8 @@ class S3Storage(Storage):
               directory when None
     config  : s3-client configuration; read from the environment (AWS_ACCESS_KEY_ID and the rest) when None
     '''
+    holds_outputs = True
+
     def __init__(self, bucket: str, prefix: str = '', root: Path | None = None,
                  scratch: Path | None = None, config: S3Config | None = None):
         if not bucket:
@@ -319,7 +366,8 @@ class S3Storage(Storage):
         Path(source).unlink()
 
     def write_bytes(self, key: str, data: bytes):
-        put_bytes(self.bucket, self._object(key), data, config=self.config)
+        put_bytes(self.bucket, self._object(key), data, config=self.config,
+                  content_type=utils.guess_content_type(PurePosixPath(key).name))
 
     def read_bytes(self, key: str) -> bytes:
         try:
@@ -342,6 +390,27 @@ class S3Storage(Storage):
         if info is None:
             raise FileNotFoundError(key)
         return info.size
+
+    def _listing(self, directory: str = '') -> dict[str, int]:
+        '''
+        Size of every object under a directory key (the whole library for ''), by key
+        '''
+        base = f'{self.prefix}/' if self.prefix else ''
+        prefix = f'{self._object(directory)}/' if directory else base
+        return {item['key'][len(base):]: item['size'] for item in list_objects(self.bucket, prefix, config=self.config)
+                if not item['key'].endswith('/')}
+
+    def existing(self, keys: list[str]) -> dict[str, int]:
+        if not keys:
+            return {}
+        sizes = self._listing()
+        return {key: sizes[key] for key in keys if key in sizes}
+
+    def list_keys(self, prefix: str) -> list[str]:
+        return sorted(self._listing(prefix))
+
+    def location(self, key: str) -> str:
+        return f's3://{self.bucket}/{self._object(key)}'
 
     def delete(self, key: str):
         # Checked first: a store may answer a delete of a missing object with success
@@ -367,3 +436,117 @@ class S3Storage(Storage):
             get_file(self.bucket, source_object, staged, config=self.config)
             upload_file(self.bucket, staged, destination_object, config=self.config)
         delete_file(self.bucket, source_object, config=self.config)
+
+
+OUTPUT_DIRECTORY = '.hathor'
+
+class Outputs(ABC):
+    '''
+    Where `episode_index` puts the index, the rss feeds and the opml, which are for a web server
+    to hand out rather than for hathor to read back. Feed files are named, never addressed by
+    path: a name is the file name under the feeds directory, such as `my_podcast.xml`
+    '''
+
+    @property
+    @abstractmethod
+    def index_location(self) -> str | None:
+        '''
+        Where the index is written, None when nothing says
+        '''
+
+    @abstractmethod
+    def write_index(self, data: bytes):
+        '''
+        Write the index, replacing the last one in one piece
+        '''
+
+    @abstractmethod
+    def feed_files(self) -> list[str]:
+        '''
+        Names of the files under the feeds directory
+        '''
+
+    @abstractmethod
+    def has_feed_file(self, name: str) -> bool:
+        '''
+        True if the feeds directory holds the name
+        '''
+
+    @abstractmethod
+    def write_feed_file(self, name: str, data: bytes):
+        '''
+        Write a feed, the opml or an image, replacing the last one in one piece
+        '''
+
+    @abstractmethod
+    def delete_feed_file(self, name: str):
+        '''
+        Remove a name from the feeds directory
+        '''
+
+
+class LocalOutputs(Outputs):
+    '''
+    Files in two directories a web server shares with hathor
+
+    index_file      : Where the index goes, None when it is not wanted
+    feeds_directory : Where feeds go
+    '''
+    def __init__(self, index_file: Path | None = None, feeds_directory: Path | None = None):
+        self.index_file = Path(index_file) if index_file else None
+        self.feeds_directory = Path(feeds_directory) if feeds_directory else None
+
+    @property
+    def index_location(self) -> str | None:
+        return str(self.index_file) if self.index_file else None
+
+    def write_index(self, data: bytes):
+        utils.write_bytes_atomic(self.index_file, data)
+
+    def feed_files(self) -> list[str]:
+        if not self.feeds_directory.is_dir():
+            return []
+        return sorted(path.name for path in self.feeds_directory.iterdir() if path.is_file())
+
+    def has_feed_file(self, name: str) -> bool:
+        return (self.feeds_directory / name).is_file()
+
+    def write_feed_file(self, name: str, data: bytes):
+        self.feeds_directory.mkdir(parents=True, exist_ok=True)
+        utils.write_bytes_atomic(self.feeds_directory / name, data)
+
+    def delete_feed_file(self, name: str):
+        (self.feeds_directory / name).unlink()
+
+
+class StoredOutputs(Outputs):
+    '''
+    Objects in the same store as the library, under `.hathor/`: the index at `.hathor/index.json` and
+    the feeds, opml and images in `.hathor/feeds/`. A dot directory, like the artwork's, so it can
+    never be a podcast's. Whatever serves the library serves `/feeds/` from there
+
+    storage: A Storage whose holds_outputs is True
+    '''
+    def __init__(self, storage: Storage):
+        self.storage = storage
+        self.index_key = f'{OUTPUT_DIRECTORY}/index.json'
+        self.feeds_key = f'{OUTPUT_DIRECTORY}/feeds'
+
+    @property
+    def index_location(self) -> str:
+        return self.storage.location(self.index_key)
+
+    def write_index(self, data: bytes):
+        self.storage.write_bytes(self.index_key, data)
+
+    def feed_files(self) -> list[str]:
+        return [PurePosixPath(key).name for key in self.storage.list_keys(self.feeds_key)]
+
+    def has_feed_file(self, name: str) -> bool:
+        return self.storage.exists(self.storage.join(self.feeds_key, name))
+
+    def write_feed_file(self, name: str, data: bytes):
+        self.storage.write_bytes(self.storage.join(self.feeds_key, name), data)
+
+    def delete_feed_file(self, name: str):
+        self.storage.delete(self.storage.join(self.feeds_key, name))

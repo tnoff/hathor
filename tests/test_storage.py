@@ -2,7 +2,7 @@
 import pytest
 
 from hathor.exc import HathorException
-from hathor.storage import LocalStorage
+from hathor.storage import LocalOutputs, LocalStorage
 
 @pytest.fixture(name='root')
 def root_fixture(tmp_path):
@@ -102,3 +102,32 @@ def test_move_and_delete_tree(storage, root):
     assert storage.read_bytes('two/b.mp3') == b'abc'
     storage.delete_tree('two')
     assert not (root / 'two').exists()
+
+def test_existing_answers_for_many_keys_at_once(storage):
+    storage.write_bytes('show/a.mp3', b'12345')
+    storage.write_bytes('show/b.mp3', b'1')
+    assert storage.existing(['show/a.mp3', 'show/missing.mp3', 'show']) == {'show/a.mp3': 5}
+    assert storage.existing([]) == {}
+
+def test_list_keys_and_location(storage, root):
+    storage.write_bytes('feeds/b.xml', b'x')
+    storage.write_bytes('feeds/sub/a.xml', b'x')
+    storage.write_bytes('other/c.xml', b'x')
+    assert storage.list_keys('feeds') == ['feeds/b.xml', 'feeds/sub/a.xml']
+    assert storage.list_keys('nothing') == []
+    assert storage.location('feeds/b.xml') == str(root / 'feeds' / 'b.xml')
+
+def test_local_outputs_write_into_the_two_directories(tmp_path):
+    outputs = LocalOutputs(tmp_path / 'index.json', tmp_path / 'feeds')
+    assert outputs.index_location == str(tmp_path / 'index.json')
+    assert outputs.feed_files() == []
+    outputs.write_index(b'{}')
+    outputs.write_feed_file('a.xml', b'<rss/>')
+    assert (tmp_path / 'index.json').read_bytes() == b'{}'
+    assert outputs.feed_files() == ['a.xml']
+    assert outputs.has_feed_file('a.xml') and not outputs.has_feed_file('b.xml')
+    outputs.delete_feed_file('a.xml')
+    assert outputs.feed_files() == []
+
+def test_local_outputs_without_an_index_file_say_so():
+    assert LocalOutputs().index_location is None

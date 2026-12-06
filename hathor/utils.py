@@ -149,6 +149,8 @@ def display_filename(podcast_name: str, date: str | None, title: str | None, suf
         parts.append(title)
     return f'{sanitize_filename(" - ".join(parts))}{suffix.lower()}'
 
+mimetypes.add_type('text/x-opml', '.opml')
+
 def guess_content_type(name: str) -> str:
     '''
     Content type for a file name, from its extension
