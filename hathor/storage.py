@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from posixpath import normpath
 from shutil import move
@@ -134,9 +135,10 @@ class Storage(ABC):
         '''
 
     @abstractmethod
-    def list_keys(self, prefix: str) -> list[str]:
+    def list_files(self, prefix: str) -> dict[str, datetime]:
         '''
-        Every file under a directory key, as keys relative to the root
+        Every file under a directory key, as keys relative to the root, with when each was
+        last written (timezone aware). '' is the whole library
 
         prefix: Directory key
         '''
@@ -255,12 +257,13 @@ class LocalStorage(Storage):
                 found[key] = path.stat().st_size
         return found
 
-    def list_keys(self, prefix: str) -> list[str]:
+    def list_files(self, prefix: str) -> dict[str, datetime]:
         directory = self.path(prefix)
         if not directory.is_dir():
-            return []
+            return {}
         root = self.root.resolve()
-        return sorted(path.resolve().relative_to(root).as_posix() for path in directory.rglob('*') if path.is_file())
+        return {path.resolve().relative_to(root).as_posix(): datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                for path in sorted(directory.rglob('*')) if path.is_file()}
 
     def location(self, key: str) -> str:
         return str(self.path(key))
@@ -391,23 +394,23 @@ class S3Storage(Storage):
             raise FileNotFoundError(key)
         return info.size
 
-    def _listing(self, directory: str = '') -> dict[str, int]:
+    def _listing(self, directory: str = '') -> dict[str, dict]:
         '''
-        Size of every object under a directory key (the whole library for ''), by key
+        Every object under a directory key (the whole library for ''), by key: its size and last_modified
         '''
         base = f'{self.prefix}/' if self.prefix else ''
         prefix = f'{self._object(directory)}/' if directory else base
-        return {item['key'][len(base):]: item['size'] for item in list_objects(self.bucket, prefix, config=self.config)
+        return {item['key'][len(base):]: item for item in list_objects(self.bucket, prefix, config=self.config)
                 if not item['key'].endswith('/')}
 
     def existing(self, keys: list[str]) -> dict[str, int]:
         if not keys:
             return {}
-        sizes = self._listing()
-        return {key: sizes[key] for key in keys if key in sizes}
+        found = self._listing()
+        return {key: found[key]['size'] for key in keys if key in found}
 
-    def list_keys(self, prefix: str) -> list[str]:
-        return sorted(self._listing(prefix))
+    def list_files(self, prefix: str) -> dict[str, datetime]:
+        return {key: item['last_modified'] for key, item in sorted(self._listing(prefix).items())}
 
     def location(self, key: str) -> str:
         return f's3://{self.bucket}/{self._object(key)}'
@@ -540,7 +543,7 @@ class StoredOutputs(Outputs):
         self.storage.write_bytes(self.index_key, data)
 
     def feed_files(self) -> list[str]:
-        return [PurePosixPath(key).name for key in self.storage.list_keys(self.feeds_key)]
+        return [PurePosixPath(key).name for key in self.storage.list_files(self.feeds_key)]
 
     def has_feed_file(self, name: str) -> bool:
         return self.storage.exists(self.storage.join(self.feeds_key, name))

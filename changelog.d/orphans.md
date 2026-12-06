@@ -1,0 +1,1 @@
+Added `hathor orphans`: lists the files in a bucket that no episode or podcast image refers to, which is what a crashed upload leaves behind, and `--delete` removes them. Files newer than `--min-age-hours` (24) are left alone because a running sync may not have saved their row yet, and `--delete` refuses to run when the database refers to no file at all. Bucket storage only.

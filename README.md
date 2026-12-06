@@ -134,6 +134,13 @@ is set. Serve `<feed_base_url>/feeds/` from `.hathor/feeds/` and `<feed_base_url
 the library. The index checks which episode files exist with one listing of the library rather than a
 request for each.
 
+A sync that dies after an upload and before its row is saved leaves a file nothing refers to. `hathor orphans`
+lists those, and `hathor orphans --delete` removes them. It looks at everything in the bucket except
+`.hathor/`, so a replaced podcast image counts too. A file written in the last 24 hours (`--min-age-hours`) is
+left alone, because a sync that is running now may not have saved its row yet, and `--delete` refuses to run when
+the database refers to no file at all, since that is more likely the wrong database than a bucket of orphans.
+It only works with `object_storage`.
+
 #### What is logged
 
 At `log_level: 20` (INFO), a sync says which podcast it is in and what it found

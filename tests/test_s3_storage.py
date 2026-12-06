@@ -201,13 +201,16 @@ def test_existing_without_a_prefix_lists_the_whole_bucket(library, bucket):
     assert storage.existing(['a.mp3']) == {'a.mp3': 2}
     assert bucket.calls[-1][2] == ''
 
-def test_list_keys_are_relative_to_the_library(storage, bucket):
+def test_list_files_are_relative_to_the_library_with_their_age(storage, bucket):
     storage.write_bytes('feeds/b.xml', b'x')
     storage.write_bytes('feeds/a.xml', b'x')
     storage.write_bytes('other/c.xml', b'x')
     bucket.objects['hathor/feeds/folder/'] = b''
-    assert storage.list_keys('feeds') == ['feeds/a.xml', 'feeds/b.xml']
-    assert storage.list_keys('nothing') == []
+    listing = storage.list_files('feeds')
+    assert list(listing) == ['feeds/a.xml', 'feeds/b.xml']
+    assert listing['feeds/a.xml'] == bucket.modified['hathor/feeds/a.xml']
+    assert storage.list_files('nothing') == {}
+    assert list(storage.list_files('')) == ['feeds/a.xml', 'feeds/b.xml', 'other/c.xml']
 
 def test_location_is_an_address(storage):
     assert storage.location('show/a.mp3') == 's3://media/hathor/show/a.mp3'

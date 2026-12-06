@@ -406,6 +406,17 @@ def index(ctx, dry_run):
     result = ctx.obj['client'].episode_index(dry_run=dry_run)
     render_output(result, ctx.obj['json'])
 
+@cli.command(name='orphans')
+@click.option('--delete', 'delete_orphans', is_flag=True, default=False, help='Remove the orphans instead of only listing them')
+@click.option('--min-age-hours', type=float, default=24, show_default=True, help='Leave files newer than this alone')
+@click.pass_context
+def orphans(ctx, delete_orphans, min_age_hours):
+    '''
+    Find files in the bucket that no episode or image refers to
+    '''
+    result = ctx.obj['client'].storage_orphans(delete=delete_orphans, min_age_hours=min_age_hours)
+    render_output(result, ctx.obj['json'])
+
 def main():
     '''
     Hathor CLI runner
