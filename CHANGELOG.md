@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.23.0] - 2026-12-07
+
+### Changed
+
+- Added `database_in_bucket`: the SQLite database is kept in the bucket as `.hathor/hathor.db`, so a deployment needs no volume (tnoff/hathor#355). A command that writes takes a Kubernetes Lease (`lease`, and optionally `namespace`, `ttl_seconds`, `wait_seconds`), downloads the file, works on the local copy and uploads it when the client closes, even when the command failed part way. A command that only reads works on a snapshot, takes no lease and uploads nothing. A run that dies cannot hold the lease past its duration, and an upload is refused when the lease was lost or the object changed under it. Needs `object_storage`, and not `database_connection_string`. `hathor database import FILE [--replace]` puts a SQLite file in the bucket, to start with or to restore one, and `hathor database export FILE` downloads it.
+
 ## [2.22.0] - 2026-12-06
 
 ### Changed
