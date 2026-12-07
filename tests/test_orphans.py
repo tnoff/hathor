@@ -80,6 +80,8 @@ def test_the_command_lists_and_deletes(world, tmp_path, mocker):
     client, bucket = world
     put(bucket, 'Alpha/crashed.mp3', b'123')
     mocker.patch('hathor.cli.HathorClient', return_value=client)
+    # The command closes its client, and this one has to serve a second command
+    mocker.patch.object(client, 'close')
     config = tmp_path / 'config.yml'
     config.write_text('hathor: {}\n', encoding='utf-8')
     runner = CliRunner()

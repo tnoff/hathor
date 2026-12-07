@@ -1,13 +1,16 @@
 from copy import deepcopy
+from functools import wraps
 from pathlib import Path
 
 import click
 from pyaml_env import parse_config
 
 from hathor.client import HathorClient
-from hathor.exc import CliException
+from hathor.dbstore import Lease, export_database, import_database
+from hathor.exc import CliException, HathorException
 from hathor.output import render_output
 from hathor.podcast.archive import VALID_ARCHIVE_KEYS
+from hathor.storage import S3Storage
 from hathor import telemetry
 from hathor.utils import mask_config_secrets, mask_url_secrets, setup_logger
 
@@ -47,6 +50,52 @@ def hide_feed_secrets(data):
 show_secrets_option = click.option('--show-secrets', is_flag=True, default=False,
                                    help='Print feed urls in full, including query string keys')
 
+def read_only(function):
+    '''
+    Mark a command as one that does not change the database. With database_in_bucket it then works on a
+    snapshot and takes no lease, so it neither waits for a writer nor holds one up
+    '''
+    @wraps(function)
+    def wrapper(ctx, *args, **kwargs):
+        ctx.obj.read_only = True
+        return function(ctx, *args, **kwargs)
+    return wrapper
+
+
+class CliContext(dict):
+    '''
+    What the commands share. With database_in_bucket the client is built the first time a command asks
+    for it, so that a command can say it only reads (see read_only) and one that never needs the database
+    (dump-config, database import) does not download it. Otherwise it is built up front, as it always was
+    '''
+    def __init__(self, *args, close_with=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.read_only = False
+        self.close_with = close_with
+
+    def __missing__(self, key):
+        if key != 'client':
+            raise KeyError(key)
+        return self.build_client()
+
+    def build_client(self) -> HathorClient:
+        '''
+        Build the client and keep it, to be closed when the command is done
+        '''
+        config_copy = deepcopy(self['config']['hathor'])
+        if self['config']['logging']:
+            config_copy['logger'] = setup_logger('hathor', **self['config']['logging'])
+        if config_copy.get('database_in_bucket'):
+            config_copy['read_only'] = self.read_only
+        client = HathorClient(**config_copy)
+        # Closing is what uploads a database kept in the bucket, so it has to happen when the command
+        # is done, whether it worked or not
+        if self.close_with is not None:
+            self.close_with(client.close)
+        self['client'] = client
+        return client
+
+
 @click.group()
 @click.option('-c', '--config',
               type=click.Path(dir_okay=False),
@@ -68,18 +117,15 @@ def cli(ctx, config, as_json):
         raise CliException(f'Invalid path for config file {config}') from e
     if not options:
         raise CliException(f'Invalid config with no data {config}')
-    ctx.obj = {
+    ctx.obj = CliContext({
         'config': {
             'hathor': options.get('hathor', {}),
             'logging': options.get('logging', {}),
         },
         'json': as_json,
-    }
-    config_copy = deepcopy(ctx.obj['config']['hathor'])
-    if ctx.obj['config']['logging']:
-        logger = setup_logger('hathor', **ctx.obj['config']['logging'])
-        config_copy['logger'] = logger
-    ctx.obj['client'] = HathorClient(**config_copy)
+    }, close_with=ctx.call_on_close)
+    if not ctx.obj['config']['hathor'].get('database_in_bucket'):
+        ctx.obj.build_client()
     # A run killed at its deadline gets SIGTERM first: unwind (ending open spans as failed) so the
     # telemetry queued is sent as the process exits
     if telemetry.signal_enabled('traces'):
@@ -128,6 +174,7 @@ def podcast_create(ctx, archive_type, broadcast_id, podcast_name,
 @podcast.command(name='list')
 @show_secrets_option
 @click.pass_context
+@read_only
 def podcast_list(ctx, show_secrets):
     '''
     List all podcasts. Feed url query strings, which can hold a private feed's key, are hidden
@@ -140,6 +187,7 @@ def podcast_list(ctx, show_secrets):
 @click.argument('podcast_id', type=int, nargs=-1)
 @show_secrets_option
 @click.pass_context
+@read_only
 def podcast_show(ctx, podcast_id, show_secrets):
     '''
     Show podcast info. Feed url query strings, which can hold a private feed's key, are hidden
@@ -231,6 +279,7 @@ def filter_create(ctx, podcast_id, regex_string):
 @click.option('--include-podcasts', help='Comma separated list of podcasts')
 @click.option('--exclude-podcasts', help='Comma separated list of podcasts')
 @click.pass_context
+@read_only
 def filter_list(ctx, include_podcasts, exclude_podcasts):
     '''
     Filter list
@@ -278,6 +327,7 @@ def episode_sync(ctx, include_podcasts, exclude_podcasts, max_episode_sync):
 @click.option('--include-podcasts', help='Comma separated list of podcasts')
 @click.option('--exclude-podcasts', help='Comma separated list of podcasts')
 @click.pass_context
+@read_only
 def episode_list(ctx, only_files, include_podcasts, exclude_podcasts):
     '''
     Episode list
@@ -293,6 +343,7 @@ def episode_list(ctx, only_files, include_podcasts, exclude_podcasts):
 @episode.command(name='show')
 @click.argument('episode_id', type=int, nargs=-1)
 @click.pass_context
+@read_only
 def episode_show(ctx, episode_id):
     '''
     Episode Show
@@ -399,6 +450,7 @@ def podcast_sync(ctx, include_podcasts, exclude_podcasts, no_sync_web_episodes, 
 @cli.command(name='index')
 @click.option('--dry-run', is_flag=True, default=False, help='Print the index instead of writing it to the index file')
 @click.pass_context
+@read_only
 def index(ctx, dry_run):
     '''
     Write a json index of episode files
@@ -410,6 +462,7 @@ def index(ctx, dry_run):
 @click.option('--delete', 'delete_orphans', is_flag=True, default=False, help='Remove the orphans instead of only listing them')
 @click.option('--min-age-hours', type=float, default=24, show_default=True, help='Leave files newer than this alone')
 @click.pass_context
+@read_only
 def orphans(ctx, delete_orphans, min_age_hours):
     '''
     Find files in the bucket that no episode or image refers to
@@ -425,3 +478,52 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+@cli.group(name='database')
+@click.pass_context
+def database_group(_ctx):
+    '''
+    The database kept in the bucket (database_in_bucket)
+    '''
+
+def _bucket_database(ctx):
+    '''
+    The storage and the database_in_bucket options the config describes, without opening the database
+    '''
+    options = ctx.obj['config']['hathor']
+    if not options.get('database_in_bucket') or not options.get('object_storage'):
+        raise CliException('The config needs object_storage and database_in_bucket')
+    podcast_directory = options.get('podcast_directory')
+    scratch = options.get('scratch_directory')
+    storage = S3Storage.from_options(options['object_storage'], root=Path(podcast_directory) if podcast_directory else None,
+                                     scratch=Path(scratch) if scratch else None)
+    return storage, options['database_in_bucket']
+
+@database_group.command(name='import')
+@click.argument('source', type=click.Path(exists=True, dir_okay=False))
+@click.option('--replace', is_flag=True, default=False, help='Overwrite a database that is already in the bucket')
+@click.pass_context
+def database_import(ctx, source, replace):
+    '''
+    Put a SQLite file in the bucket as the database, to start with or to restore one
+    '''
+    storage, database = _bucket_database(ctx)
+    lease = Lease(database.get('lease'), namespace=database.get('namespace'), ttl_seconds=database.get('ttl_seconds', 600),
+                  wait_seconds=database.get('wait_seconds', 300))
+    try:
+        import_database(storage, lease, Path(source), replace=replace)
+    except HathorException as e:
+        raise CliException(str(e)) from e
+    click.echo(f'Imported {source}')
+
+@database_group.command(name='export')
+@click.argument('target', type=click.Path(dir_okay=False))
+@click.pass_context
+def database_export(ctx, target):
+    '''
+    Download the database from the bucket to a file
+    '''
+    storage, _database = _bucket_database(ctx)
+    export_database(storage, Path(target))
+    click.echo(f'Exported to {target}')
