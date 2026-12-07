@@ -1,5 +1,6 @@
 import pytest
 
+from hathor import dbstore as dbstore_module
 from hathor import storage as storage_module
 from tests.utils import FakeBucket
 
@@ -14,6 +15,8 @@ def bucket_fixture(monkeypatch):
     fake = FakeBucket()
     for name in ('upload_file', 'put_bytes', 'get_bytes', 'head_object', 'get_file', 'list_objects', 'delete_file'):
         monkeypatch.setattr(storage_module, name, getattr(fake, name))
+        if hasattr(dbstore_module, name):
+            monkeypatch.setattr(dbstore_module, name, getattr(fake, name))
     for name, value in S3_ENVIRONMENT.items():
         monkeypatch.setenv(name, value)
     return fake

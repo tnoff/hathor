@@ -73,6 +73,8 @@ hathor:
     bucket: my-media
     prefix: hathor
     endpoint: http://127.0.0.1:8080
+  database_in_bucket:           # optional, keep the database in the bucket too, see Keeping the database in a bucket
+    lease: hathor-db
   ytdlp_options:
     sleep_requests: 1
     sleep_interval: 2
@@ -140,6 +142,36 @@ lists those, and `hathor orphans --delete` removes them. It looks at everything 
 left alone, because a sync that is running now may not have saved its row yet, and `--delete` refuses to run when
 the database refers to no file at all, since that is more likely the wrong database than a bucket of orphans.
 It only works with `object_storage`.
+
+#### Keeping the database in a bucket
+
+With `object_storage`, `database_in_bucket` keeps the SQLite database in the bucket too, as `.hathor/hathor.db`, so a
+deployment needs no volume. It is for batch runs inside a Kubernetes cluster: a sync, or a session in a toolbox pod.
+
+| Option | |
+|---|---|
+| `lease` | required: the name of a `coordination.k8s.io` Lease a writer holds while it works |
+| `namespace` | where the Lease lives (default: the pod's own) |
+| `ttl_seconds` | how long the Lease holds without a renewal (default 600, at least 30). It is renewed every third of that while a command runs |
+| `wait_seconds` | how long a writer waits for another to finish before giving up (default 300) |
+
+A command that writes takes the Lease, downloads the database to `<scratch_directory>/.database/`, runs on that copy and, when the
+client closes, uploads it if it changed and gives the Lease up. The upload also happens when the command failed part way, since a
+sync saves each podcast as it goes. A command that only reads (`podcast list`, `episode list`, `index`, `orphans` and the other
+listings) works on a snapshot, takes no Lease and uploads nothing, so it neither waits for a writer nor holds one up.
+
+- A writer that is killed cannot strand the Lease: anyone may take it once its duration has passed without a renewal, and the
+  database in the bucket is the last one a writer uploaded. What the killed run saved after its download is lost, and files it
+  uploaded are found by `hathor orphans`.
+- An upload is refused, and says so, when the Lease was lost (it could not be renewed in time, or another writer took it) or the
+  object changed since the download. The second check is a best-effort `If-Match`; it is not atomic through every S3 gateway,
+  which is why the Lease is the lock.
+- The pod's ServiceAccount needs to `get`, `create` and `update` Leases in the namespace, and the bucket grant needs to cover
+  `.hathor/hathor.db`. With a bucket that keeps object versions, an earlier database can be restored by copying a previous
+  version over the current object.
+- There is no database until one is put there: `hathor database import FILE` (SQLite's integrity check must pass; `--replace`
+  overwrites one that exists) and `hathor database export FILE` download it. `database_connection_string` is refused with this
+  option.
 
 #### What is logged
 

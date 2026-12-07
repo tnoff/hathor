@@ -7,7 +7,9 @@ import os
 import random
 import string
 
-from s3_client import ObjectInfo, ObjectStorageException, S3RequestError
+from hashlib import md5
+
+from s3_client import ObjectInfo, ObjectStorageException, PreconditionFailed, S3RequestError
 
 FIXTURES_DIR = Path(__file__).parent / 'fixtures'
 
@@ -88,8 +90,14 @@ class FakeBucket:
         self.modified = {}
         self.calls = []
 
-    def upload_file(self, bucket, path, name, config=None):
+    @staticmethod
+    def etag(data):
+        return f'"{md5(data).hexdigest()}"'
+
+    def upload_file(self, bucket, path, name, config=None, if_match=None):
         self.calls.append(('upload_file', bucket, name, config))
+        if if_match is not None and self.etag(self.objects.get(name, b'')) != if_match:
+            raise PreconditionFailed(f'upload {name}: ETag is not {if_match}')
         self.objects[name] = Path(path).read_bytes()
         self.modified[name] = datetime.now(timezone.utc)
 
@@ -111,7 +119,7 @@ class FakeBucket:
         self.calls.append(('head_object', bucket, name, config))
         if name not in self.objects:
             return None
-        return ObjectInfo(size=len(self.objects[name]), etag='x', last_modified=None, content_type=None)
+        return ObjectInfo(size=len(self.objects[name]), etag=self.etag(self.objects[name]), last_modified=None, content_type=None)
 
     def get_file(self, bucket, name, path, config=None):
         self.calls.append(('get_file', bucket, name, config))

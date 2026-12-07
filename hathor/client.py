@@ -21,6 +21,7 @@ from sqlalchemy.sql import text
 from hathor import artwork
 from hathor.audio.metadata import tags_update
 from hathor.database.migrate import migrate
+from hathor.dbstore import BucketDatabase
 from hathor.database.tables import Podcast
 from hathor.database.tables import PodcastEpisode, PodcastTitleFilter
 from hathor import feeds
@@ -150,7 +151,9 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                  proxy: str | None = None,
                  scratch_directory: Path | None = None,
                  storage: Storage | None = None,
-                 object_storage: dict | None = None):
+                 object_storage: dict | None = None,
+                 database_in_bucket: dict | None = None,
+                 read_only: bool = False):
         '''
         Initialize the hathor client
         podcast_directory               :   Directory where new podcasts will be placed by default
@@ -177,6 +180,11 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         object_storage                  :   Keep them in a bucket instead: bucket, prefix, endpoint and region (the last three
                                             optional). Credentials come from the environment, see the README. Needs scratch_directory,
                                             and not storage
+        database_in_bucket              :   Keep the database in the bucket too, as .hathor/hathor.db: lease (the name of a Kubernetes
+                                            Lease a writer holds while it works on the file), and optionally namespace, ttl_seconds and
+                                            wait_seconds. Needs object_storage, and not database_connection_string
+        read_only                       :   With database_in_bucket, work on a snapshot of the database and take no lease. What changes
+                                            is not uploaded
         '''
         self.podcast_directory = None
         if podcast_directory:
@@ -198,11 +206,18 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         # Default to in memory db
         # Mostly for tests
+        database_connection_string = self._open_database(database_in_bucket, database_connection_string, read_only)
         self.database_connection_string = database_connection_string or 'sqlite:///'
         self.engine = create_engine(f'{self.database_connection_string}')
         self.logger.debug(f'Initializing hathor client with database connection {self.database_connection_string}')
 
-        migrate(self.engine, self.logger, podcast_directory=self.podcast_directory)
+        try:
+            migrate(self.engine, self.logger, podcast_directory=self.podcast_directory)
+        except BaseException:
+            # A database that did not migrate is not one to upload
+            if self.database:
+                self.database.abort()
+            raise
         self.db_session = sessionmaker(bind=self.engine)()
 
         if not google_api_key:
@@ -226,6 +241,22 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         if self.write_feeds and not self.feed_base_url:
             self._fail('feeds_directory needs feed_base_url: an rss feed has to link to its episodes with absolute urls')
 
+    def _open_database(self, database_in_bucket: dict | None, database_connection_string: str | None, read_only: bool) -> str | None:
+        '''
+        With database_in_bucket, take the lease if this is a writer, download the database, and give the
+        connection string of the copy. Otherwise the connection string it was given
+        '''
+        self.database = None
+        if not database_in_bucket:
+            return database_connection_string
+        if not isinstance(self.storage, S3Storage):
+            raise HathorException('database_in_bucket needs object_storage')
+        if database_connection_string:
+            raise HathorException('database_connection_string is for a database on disk: with database_in_bucket the database is kept in the bucket')
+        self.database = BucketDatabase.from_options(database_in_bucket, self.storage, self.scratch_directory / '.database',
+                                                    self.logger, read_only=read_only)
+        return self.database.open()
+
     def close(self):
         '''
         Close database session and engine connections
@@ -239,6 +270,10 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         engine = getattr(self, 'engine', None)
         if engine is not None:
             engine.dispose()
+        # After the engine, so the file is whole when it is uploaded. Safe to call twice
+        database = getattr(self, 'database', None)
+        if database is not None:
+            database.close()
 
     def __enter__(self):
         return self
