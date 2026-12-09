@@ -112,13 +112,22 @@ The database holds the same relative keys; they are the object names under `pref
 |---|---|
 | `bucket` | required |
 | `prefix` | where the library starts in the bucket (default: the top) |
-| `endpoint`, `region` | optional; override `AWS_ENDPOINT_URL_S3` and `AWS_REGION` |
+| `endpoint`, `region` | optional; override `AWS_ENDPOINT_URL_S3` and `AWS_REGION` (or `OCI_ENDPOINT_URL` and `OCI_REGION` with `S3_BACKEND=oci`) |
 
 Credentials are never in the config. They come from the environment, under the names the AWS SDKs use:
 `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (or a credentials file named by
 `AWS_SHARED_CREDENTIALS_FILE` and `AWS_PROFILE`), `AWS_SESSION_TOKEN`, `AWS_REGION` and
 `AWS_ENDPOINT_URL_S3`. The rest, such as `AWS_MAX_ATTEMPTS`, `S3_CONNECT_TIMEOUT` and the proxy variables,
 are in the [s3-client README](https://github.com/tnoff/s3-client#configuration).
+
+On Oracle Cloud, a pod that holds a federated resource principal cannot use Oracle's S3 endpoint (it takes only
+secret keys), and an `rclone serve s3` gateway in front of the bucket is one way round that. The other is to talk
+to Oracle Object Storage's native API directly: set `S3_BACKEND=oci` and `OCI_NAMESPACE`, a region
+(`OCI_RESOURCE_PRINCIPAL_REGION` or `OCI_REGION`), and the principal as `OCI_RESOURCE_PRINCIPAL_RPST` and
+`OCI_RESOURCE_PRINCIPAL_PRIVATE_PEM`, the files an RPST sidecar writes (or an API key as `OCI_CLI_TENANCY`,
+`OCI_CLI_USER`, `OCI_CLI_FINGERPRINT` and `OCI_CLI_KEY_FILE`), in place of the `AWS_*` variables. The conditional
+writes that `database_in_bucket` relies on are then real preconditions, not best effort. The variables are listed in
+the s3-client README.
 
 `scratch_directory` is required, since yt-dlp and ffmpeg need a filesystem: each episode is downloaded and
 tagged there, uploaded, and then removed from scratch, and its row is saved last, so a failed upload leaves

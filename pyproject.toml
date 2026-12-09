@@ -30,8 +30,10 @@ dependencies = [
     "pyaml-env==1.2.2",
     "requests==2.34.2",
     # The S3 client, GitHub-canonical like dappertable and pinned to a tagged tarball the same way.
-    # Only the synchronous calls are used, so the `async` extra (aiohttp) is left out
-    "s3-client @ https://github.com/tnoff/s3-client/archive/refs/tags/v0.3.0.tar.gz",
+    # Only the synchronous calls are used, so the `async` extra (aiohttp) is left out. The `oci` extra
+    # (cryptography) is for S3_BACKEND=oci: Oracle's native Object Storage API, signed with the pod's
+    # resource principal, so no rclone gateway sidecar is needed in front of the bucket
+    "s3-client[oci] @ https://github.com/tnoff/s3-client/archive/refs/tags/v0.5.1.tar.gz",
     # [asyncio] is only for greenlet: opentelemetry-instrumentation-sqlalchemy wraps
     # sqlalchemy.ext.asyncio whether or not an async engine is ever made, and that import
     # fails without it. hathor itself is sync
