@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.24.0] - 2026-12-09
+
+### Changed
+
+- With `database_in_bucket`, every upload of the database now records its SHA-256 in `.hathor/hathor.db.digest.json`, and the next writer checks the database it downloads against it. A store that answers a PUT without applying it (as a versioned bucket behind an rclone gateway did, leaving the sync reporting success for a day while the database in the bucket never changed) is now found by the next run: it fails with `DatabaseMismatch` instead of carrying on from an out-of-date database, and a command that only reads logs a warning. `hathor database accept` records the database that is in the bucket as the right one once the cause has been dealt with, and `hathor database import` records the digest of what it imports. The first writer after the upgrade finds no note and records the database it found, so nothing needs doing on upgrade, and the bucket grant has to cover the new object.
+
 ## [2.23.0] - 2026-12-07
 
 ### Changed
