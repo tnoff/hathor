@@ -6,7 +6,7 @@ import click
 from pyaml_env import parse_config
 
 from hathor.client import HathorClient
-from hathor.dbstore import Lease, export_database, import_database
+from hathor.dbstore import Lease, accept_database, export_database, import_database
 from hathor.exc import CliException, HathorException
 from hathor.output import render_output
 from hathor.podcast.archive import VALID_ARCHIVE_KEYS
@@ -500,6 +500,13 @@ def _bucket_database(ctx):
                                      scratch=Path(scratch) if scratch else None)
     return storage, options['database_in_bucket']
 
+def _bucket_lease(database):
+    '''
+    The Lease a command that writes the database takes, from the database_in_bucket options
+    '''
+    return Lease(database.get('lease'), namespace=database.get('namespace'), ttl_seconds=database.get('ttl_seconds', 600),
+                 wait_seconds=database.get('wait_seconds', 300))
+
 @database_group.command(name='import')
 @click.argument('source', type=click.Path(exists=True, dir_okay=False))
 @click.option('--replace', is_flag=True, default=False, help='Overwrite a database that is already in the bucket')
@@ -509,13 +516,26 @@ def database_import(ctx, source, replace):
     Put a SQLite file in the bucket as the database, to start with or to restore one
     '''
     storage, database = _bucket_database(ctx)
-    lease = Lease(database.get('lease'), namespace=database.get('namespace'), ttl_seconds=database.get('ttl_seconds', 600),
-                  wait_seconds=database.get('wait_seconds', 300))
     try:
-        import_database(storage, lease, Path(source), replace=replace)
+        import_database(storage, _bucket_lease(database), Path(source), replace=replace)
     except HathorException as e:
         raise CliException(str(e)) from e
     click.echo(f'Imported {source}')
+
+@database_group.command(name='accept')
+@click.pass_context
+def database_accept(ctx):
+    '''
+    Take the database in the bucket as the one the last writer uploaded. A writer refuses a database that
+    is not the one recorded when it was last uploaded (an upload that did not take effect, or an object
+    changed by hand); run this once that has been looked into
+    '''
+    storage, database = _bucket_database(ctx)
+    try:
+        accepted = accept_database(storage, _bucket_lease(database))
+    except HathorException as e:
+        raise CliException(str(e)) from e
+    click.echo(f'Accepted the database in the bucket: sha256 {accepted["sha256"]}, {accepted["size"]} bytes')
 
 @database_group.command(name='export')
 @click.argument('target', type=click.Path(dir_okay=False))

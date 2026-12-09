@@ -166,9 +166,16 @@ listings) works on a snapshot, takes no Lease and uploads nothing, so it neither
 - An upload is refused, and says so, when the Lease was lost (it could not be renewed in time, or another writer took it) or the
   object changed since the download. The second check is a best-effort `If-Match`; it is not atomic through every S3 gateway,
   which is why the Lease is the lock.
+- An upload is only as good as the store's answer, and a store can say yes without applying a write (a gateway that uploads
+  after it answers, a versioned bucket that keeps serving the previous version). So every upload also records the SHA-256 of the
+  database it uploaded in `.hathor/hathor.db.digest.json`, and the next writer checks what it downloads against it. A mismatch
+  means the last run's changes are not in the bucket: the writer stops with a `DatabaseMismatch` (so the sync fails and the usual
+  alerts fire) instead of carrying on from a database that is missing them, and a command that only reads logs a warning. Once
+  the cause is dealt with, `hathor database accept` records the database that is in the bucket as the right one. The first writer
+  after an upgrade finds no note and records the database it found.
 - The pod's ServiceAccount needs to `get`, `create` and `update` Leases in the namespace, and the bucket grant needs to cover
-  `.hathor/hathor.db`. With a bucket that keeps object versions, an earlier database can be restored by copying a previous
-  version over the current object.
+  `.hathor/hathor.db` and `.hathor/hathor.db.digest.json`. With a bucket that keeps object versions, an earlier database can be
+  restored by copying a previous version over the current object (then `hathor database accept`).
 - There is no database until one is put there: `hathor database import FILE` (SQLite's integrity check must pass; `--replace`
   overwrites one that exists) and `hathor database export FILE` download it. `database_connection_string` is refused with this
   option.
