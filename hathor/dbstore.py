@@ -9,14 +9,21 @@ writer that dies cannot strand it: the Lease carries a duration, and anyone may 
 passed without a renewal.
 
 A reader takes no Lease: it downloads a snapshot and never uploads.
+
+Every upload also records the SHA-256 of what it uploaded in a small object next to the database, and the next
+writer compares what it downloaded with it. A write the store accepted but did not apply (a gateway that
+answers before it uploads, a versioned bucket that keeps serving the old version) is then found by the next run,
+which reads cold from the bucket, instead of going on with a database that is quietly out of date.
 '''
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import json
 from os import environ
 from pathlib import Path
 from socket import gethostname
 import sqlite3
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
 from uuid import uuid4
@@ -28,6 +35,7 @@ from hathor.exc import HathorException
 from hathor.storage import OUTPUT_DIRECTORY, S3Storage
 
 DATABASE_KEY = f'{OUTPUT_DIRECTORY}/hathor.db'
+DIGEST_KEY = f'{OUTPUT_DIRECTORY}/hathor.db.digest.json'
 IN_CLUSTER = Path('/var/run/secrets/kubernetes.io/serviceaccount')
 MICROTIME = '%Y-%m-%dT%H:%M:%S.%fZ'
 OPTIONS = {'lease', 'namespace', 'ttl_seconds', 'wait_seconds'}
@@ -41,6 +49,12 @@ class LeaseHeld(HathorException):
 class LeaseLost(HathorException):
     '''
     This writer's Lease was taken, or could not be renewed in time: what it did must not be uploaded
+    '''
+
+class DatabaseMismatch(HathorException):
+    '''
+    The database in the bucket is not the one the last writer recorded uploading: that upload did not take
+    effect, or somebody changed the object by hand. A writer stops here instead of building on it
     '''
 
 
@@ -253,6 +267,46 @@ def _digest(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def _database_object(storage: S3Storage) -> str:
+    '''
+    The name of the database object in the bucket, prefix included
+    '''
+    return storage._object(DATABASE_KEY)  # pylint: disable=protected-access
+
+
+def record_digest(storage: S3Storage, digest: str, size: int):
+    '''
+    Leave a note in the bucket of which database was uploaded last (its SHA-256 and size), for the next writer
+    to check what it downloads against
+    '''
+    note = {'sha256': digest, 'size': size, 'written_at': _now().isoformat()}
+    try:
+        storage.write_bytes(DIGEST_KEY, json.dumps(note).encode())
+    except ObjectStorageException as e:
+        raise HathorException(f'The database was uploaded but its digest could not be recorded as {DIGEST_KEY} in '
+                              f's3://{storage.bucket}: {e}. The next writer will refuse the database until '
+                              '`hathor database accept` is run') from e
+
+
+def recorded_digest(storage: S3Storage, logger) -> dict | None:
+    '''
+    The note the last writer left, or None when there is none. A note that cannot be read as one counts as
+    none (it is replaced by the next writer), and is logged, since it cannot say what was uploaded
+    '''
+    try:
+        note = json.loads(storage.read_bytes(DIGEST_KEY))
+    except FileNotFoundError:
+        return None
+    except ObjectStorageException as e:
+        raise HathorException(f'Could not read the digest note of the database: {e}') from e
+    except ValueError:
+        note = None
+    if not isinstance(note, dict) or not isinstance(note.get('sha256'), str):
+        logger.warning('The digest note next to the database cannot be read, so the database is not checked against it')
+        return None
+    return note
+
+
 class BucketDatabase:
     '''
     A local copy of the database file, and the Lease and bucket object it comes from and goes back to
@@ -293,7 +347,7 @@ class BucketDatabase:
         return f'sqlite:///{self.path}'
 
     def _object(self) -> str:
-        return self.storage._object(DATABASE_KEY)  # pylint: disable=protected-access
+        return _database_object(self.storage)
 
     def open(self) -> str:
         '''
@@ -310,15 +364,40 @@ class BucketDatabase:
             for stale in (self.path, Path(f'{self.path}-journal')):
                 stale.unlink(missing_ok=True)
             get_file(self.storage.bucket, self._object(), self.path, config=self.storage.config)
+            digest = _digest(self.path)
+            self._check(digest, info.size)
         except BaseException:
             self.abort()
             raise
         self._etag = info.etag
-        self._digest = _digest(self.path)
+        self._digest = digest
         self._open = True
         self.logger.info(f'Opened the database from s3://{self.storage.bucket}/{self._object()} ({info.size} bytes)'
                          f'{"" if self.lease else ", read only"}')
         return self.url
+
+    def _check(self, digest: str, size: int):
+        '''
+        Compare what was downloaded with the note the last writer left of what it uploaded. They differ when
+        that upload did not take effect (the store answered but kept the old object), or the object was
+        replaced by hand. A writer stops, since what it would add goes on top of a database that is missing
+        the last run; a reader only says so, since a mismatch is no reason to stop looking at the data
+        '''
+        note = recorded_digest(self.storage, self.logger)
+        if note is None or note['sha256'] == digest:
+            return
+        message = (f'The database in s3://{self.storage.bucket}/{self._object()} (sha256 {digest[:12]}, {size} bytes) is not '
+                   f'the one the last writer recorded uploading (sha256 {note["sha256"][:12]}, {note.get("size")} bytes, '
+                   f'{note.get("written_at")}): that upload did not take effect, or the object was changed by hand. '
+                   'Once that is looked into, `hathor database accept` records the one in the bucket')
+        if not self.lease:
+            self.logger.warning(message)
+            return
+        raise DatabaseMismatch(message)
+
+    def _record(self, digest: str):
+        record_digest(self.storage, digest, self.path.stat().st_size)
+        self.logger.info(f'Recorded the digest of the database ({digest[:12]})')
 
     def abort(self):
         '''
@@ -339,8 +418,12 @@ class BucketDatabase:
         try:
             if self.lease:
                 self.lease.check()
-                if _digest(self.path) == self._digest:
+                digest = _digest(self.path)
+                if digest == self._digest:
                     self.logger.info('The database did not change, nothing to upload')
+                    # The first writer after an upgrade finds no note: this database is the one to check against
+                    if recorded_digest(self.storage, self.logger) is None:
+                        self._record(digest)
                 else:
                     try:
                         upload_file(self.storage.bucket, self.path, self._object(), config=self.storage.config, if_match=self._etag)
@@ -348,6 +431,7 @@ class BucketDatabase:
                         raise HathorException(f'The database in the bucket changed while this run held the lease, '
                                               f'so its changes were not uploaded: {e}') from e
                     self.logger.info(f'Uploaded the database to s3://{self.storage.bucket}/{self._object()}')
+                    self._record(digest)
         finally:
             if self.lease:
                 self.lease.release()
@@ -366,21 +450,43 @@ def import_database(storage: S3Storage, lease: Lease, source: Path, replace: boo
         result = str(e)
     if result != ('ok',):
         raise HathorException(f'{source} failed the integrity check: {result}')
-    name = storage._object(DATABASE_KEY)  # pylint: disable=protected-access
+    name = _database_object(storage)
     lease.acquire()
     try:
         if head_object(storage.bucket, name, config=storage.config) is not None and not replace:
             raise HathorException(f's3://{storage.bucket}/{name} already exists: --replace overwrites it')
         upload_file(storage.bucket, source, name, config=storage.config)
+        record_digest(storage, _digest(source), source.stat().st_size)
     finally:
         lease.release()
+
+
+def accept_database(storage: S3Storage, lease: Lease) -> dict:
+    '''
+    Record the database that is in the bucket now as the one the last writer uploaded, so writers stop refusing
+    it. For after a DatabaseMismatch has been looked into: it checks nothing, it takes the object as it is
+    '''
+    name = _database_object(storage)
+    lease.acquire()
+    try:
+        with TemporaryDirectory() as directory:
+            copy = Path(directory) / 'hathor.db'
+            try:
+                get_file(storage.bucket, name, copy, config=storage.config)
+            except ObjectStorageException as e:
+                raise HathorException(f'Could not download s3://{storage.bucket}/{name}: {e}') from e
+            digest, size = _digest(copy), copy.stat().st_size
+        record_digest(storage, digest, size)
+    finally:
+        lease.release()
+    return {'sha256': digest, 'size': size}
 
 
 def export_database(storage: S3Storage, target: Path):
     '''
     Download the database from the bucket to a file, with no Lease (it is a snapshot)
     '''
-    name = storage._object(DATABASE_KEY)  # pylint: disable=protected-access
+    name = _database_object(storage)
     try:
         get_file(storage.bucket, name, Path(target), config=storage.config)
     except ObjectStorageException as e:

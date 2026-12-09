@@ -1,6 +1,9 @@
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from json import dumps, loads
+import logging
 from pathlib import Path
 from sqlite3 import connect
 from unittest.mock import MagicMock
@@ -8,17 +11,19 @@ from unittest.mock import MagicMock
 from click.testing import CliRunner
 import pytest
 from requests import ConnectionError as RequestsConnectionError
+from s3_client import ObjectStorageException
 
-from hathor import dbstore
+from hathor import dbstore, storage as storage_module
 from hathor.cli import CliContext, cli
 from hathor.client import HathorClient
 from hathor.database.tables import Podcast
-from hathor.dbstore import DATABASE_KEY, Lease, LeaseHeld, LeaseLost, MICROTIME
+from hathor.dbstore import DATABASE_KEY, DIGEST_KEY, DatabaseMismatch, Lease, LeaseHeld, LeaseLost, MICROTIME
 from hathor.exc import HathorException
 from hathor.storage import S3Storage
 
 PREFIX = 'lib'
 OBJECT = f'{PREFIX}/{DATABASE_KEY}'
+NOTE = f'{PREFIX}/{DIGEST_KEY}'
 LEASE = 'hathor-db'
 
 
@@ -502,3 +507,147 @@ def test_a_release_the_api_server_refuses_is_only_logged(kube):
     kube.request = lambda method, url, **kwargs: Response(500, 'broken') if method == 'PUT' else original(method, url, **kwargs)
     lease.release()
     logger.warning.assert_called_once()
+
+
+def note_of(bucket):
+    return loads(bucket.objects[NOTE])
+
+
+def adopt(options):
+    '''
+    A first writer, which finds no note and records the database it found
+    '''
+    HathorClient(**options).close()
+
+
+def test_an_upload_records_the_digest_for_the_next_writer(world):
+    options, bucket, _kube = world
+    client = HathorClient(**options)
+    client.db_session.add(Podcast(name='Beta', archive_type='rss', broadcast_id='beta'))
+    client.db_session.commit()
+    client.close()
+    note = note_of(bucket)
+    assert note['sha256'] == sha256(bucket.objects[OBJECT]).hexdigest()
+    assert note['size'] == len(bucket.objects[OBJECT])
+    assert datetime.fromisoformat(note['written_at']).tzinfo is not None
+
+
+def test_the_first_writer_after_an_upgrade_records_the_database_it_found(world):
+    options, bucket, _kube = world
+    assert NOTE not in bucket.objects
+    adopt(options)
+    assert note_of(bucket)['sha256'] == sha256(bucket.objects[OBJECT]).hexdigest()
+    writes = len([call for call in bucket.calls if call[0] == 'put_bytes'])
+    adopt(options)
+    assert len([call for call in bucket.calls if call[0] == 'put_bytes']) == writes
+
+
+def test_an_upload_the_store_dropped_is_found_by_the_next_writer(world, tmp_path, monkeypatch):
+    options, bucket, kube = world
+    adopt(options)
+    real_upload = bucket.upload_file
+
+    def drop_the_database(bucket_name, path, name, config=None, if_match=None):
+        if name != OBJECT:
+            real_upload(bucket_name, path, name, config=config, if_match=if_match)
+    monkeypatch.setattr(dbstore, 'upload_file', drop_the_database)
+    client = HathorClient(**options)
+    client.db_session.add(Podcast(name='Beta', archive_type='rss', broadcast_id='beta'))
+    client.db_session.commit()
+    client.close()
+    assert names_in(bucket.objects[OBJECT], tmp_path) == ['Alpha']
+    monkeypatch.setattr(dbstore, 'upload_file', real_upload)
+    with pytest.raises(DatabaseMismatch, match='did not take effect'):
+        HathorClient(**options)
+    assert kube.holder() is None
+    assert names_in(bucket.objects[OBJECT], tmp_path) == ['Alpha']
+
+
+def test_a_reader_is_only_warned_about_a_mismatch(world, caplog):
+    options, bucket, kube = world
+    adopt(options)
+    bucket.objects[NOTE] = dumps({'sha256': 'ab' * 32, 'size': 1, 'written_at': 'long ago'}).encode()
+    with caplog.at_level(logging.WARNING, logger='Hathor'):
+        with HathorClient(**options, read_only=True) as reader:
+            assert reader.db_session.query(Podcast).count() == 1
+    assert 'last writer recorded uploading' in caplog.text
+    assert not kube.holder()
+
+
+@pytest.mark.parametrize('body', [b'not json at all', b'["a list"]', b'{"size": 3}'])
+def test_a_note_that_cannot_be_read_is_replaced(world, caplog, body):
+    options, bucket, _kube = world
+    bucket.objects[NOTE] = body
+    with caplog.at_level(logging.WARNING, logger='Hathor'):
+        adopt(options)
+    assert 'cannot be read' in caplog.text
+    assert note_of(bucket)['sha256'] == sha256(bucket.objects[OBJECT]).hexdigest()
+
+
+def test_a_note_that_cannot_be_fetched_stops_the_writer(world, monkeypatch):
+    options, _bucket, kube = world
+
+    def broken(*_args, **_kwargs):
+        raise ObjectStorageException('GET returned 500')
+    monkeypatch.setattr(storage_module, 'get_bytes', broken)
+    with pytest.raises(HathorException, match='Could not read the digest note'):
+        HathorClient(**options)
+    assert kube.holder() is None
+
+
+def test_a_digest_that_cannot_be_recorded_is_an_error(world, tmp_path, monkeypatch):
+    options, bucket, kube = world
+    adopt(options)
+    before = note_of(bucket)
+    client = HathorClient(**options)
+    client.db_session.add(Podcast(name='Beta', archive_type='rss', broadcast_id='beta'))
+    client.db_session.commit()
+
+    def broken(*_args, **_kwargs):
+        raise ObjectStorageException('PUT returned 500')
+    monkeypatch.setattr(storage_module, 'put_bytes', broken)
+    with pytest.raises(HathorException, match='could not be recorded'):
+        client.close()
+    assert names_in(bucket.objects[OBJECT], tmp_path) == ['Alpha', 'Beta']
+    assert note_of(bucket) == before
+    assert kube.holder() is None
+
+
+def test_import_records_the_digest(world, tmp_path):
+    options, bucket, _kube = world
+    config = write_config(tmp_path, {key: str(value) if isinstance(value, Path) else value for key, value in options.items()})
+    source = tmp_path / 'old.db'
+    database_file(source, ['Old'])
+    result = CliRunner().invoke(cli, ['-c', str(config), 'database', 'import', '--replace', str(source)], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert note_of(bucket)['sha256'] == sha256(source.read_bytes()).hexdigest()
+    HathorClient(**options).close()
+
+
+def test_accept_takes_the_database_in_the_bucket_as_the_recorded_one(world, tmp_path):
+    options, bucket, kube = world
+    adopt(options)
+    bucket.objects[NOTE] = dumps({'sha256': 'cd' * 32, 'size': 7, 'written_at': 'long ago'}).encode()
+    with pytest.raises(DatabaseMismatch):
+        HathorClient(**options)
+    config = write_config(tmp_path, {key: str(value) if isinstance(value, Path) else value for key, value in options.items()})
+    result = CliRunner().invoke(cli, ['-c', str(config), 'database', 'accept'], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert 'Accepted the database in the bucket' in result.output
+    assert note_of(bucket)['sha256'] == sha256(bucket.objects[OBJECT]).hexdigest()
+    assert kube.holder() is None
+    HathorClient(**options).close()
+
+
+def test_accept_says_when_there_is_nothing_to_accept(world, tmp_path, monkeypatch):
+    options, bucket, kube = world
+    del bucket.objects[OBJECT]
+    config = write_config(tmp_path, {key: str(value) if isinstance(value, Path) else value for key, value in options.items()})
+
+    def missing(*_args, **_kwargs):
+        raise ObjectStorageException('GET returned 404')
+    monkeypatch.setattr(dbstore, 'get_file', missing)
+    result = CliRunner().invoke(cli, ['-c', str(config), 'database', 'accept'])
+    assert result.exit_code != 0
+    assert 'Could not download' in str(result.exception)
+    assert kube.holder() is None
