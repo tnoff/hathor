@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.25.0] - 2026-12-09
+
+### Changed
+
+- Object storage can now talk to Oracle Object Storage's native API instead of an S3 endpoint: set `S3_BACKEND=oci` with `OCI_NAMESPACE`, a region and the pod's resource principal (`OCI_RESOURCE_PRINCIPAL_RPST` and `OCI_RESOURCE_PRINCIPAL_PRIVATE_PEM`, the files an RPST sidecar writes) in place of the `AWS_*` variables, and the `object_storage` options work as before. That removes the need for an `rclone serve s3` gateway in front of the bucket, and the conditional writes that `database_in_bucket` relies on become real preconditions rather than best effort. Nothing changes without `S3_BACKEND`: the S3 settings are read as they were.
+
 ## [2.24.0] - 2026-12-09
 
 ### Changed
