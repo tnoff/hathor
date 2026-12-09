@@ -7,8 +7,8 @@ from shutil import move
 from tempfile import TemporaryDirectory
 
 from s3_client import (
-    ObjectStorageException, S3Config, S3RequestError, config_from_env, delete_file, get_bytes, get_file, head_object,
-    list_objects, put_bytes, upload_file,
+    ObjectStorageException, OciConfig, S3Config, S3RequestError, config_from_env, delete_file, get_bytes, get_file,
+    head_object, list_objects, put_bytes, upload_file,
 )
 
 from hathor.exc import HathorException
@@ -293,12 +293,13 @@ class S3Storage(Storage):
               None when there is none, in which case only relative paths can be keys
     scratch : Where a move stages the file, since a move is a download and an upload. The system temp
               directory when None
-    config  : s3-client configuration; read from the environment (AWS_ACCESS_KEY_ID and the rest) when None
+    config  : s3-client configuration (an S3Config, or an OciConfig for Oracle's native API); read from the
+              environment (AWS_ACCESS_KEY_ID and the rest, or S3_BACKEND=oci and its variables) when None
     '''
     holds_outputs = True
 
     def __init__(self, bucket: str, prefix: str = '', root: Path | None = None,
-                 scratch: Path | None = None, config: S3Config | None = None):
+                 scratch: Path | None = None, config: S3Config | OciConfig | None = None):
         if not bucket:
             raise HathorException('Object storage needs a bucket')
         self.bucket = bucket
@@ -311,7 +312,8 @@ class S3Storage(Storage):
     def from_options(cls, options: dict, root: Path | None = None, scratch: Path | None = None) -> 'S3Storage':
         '''
         Build from the `object_storage` section of the config: bucket, prefix (optional), endpoint and
-        region (optional, over AWS_ENDPOINT_URL_S3 and AWS_REGION in the environment)
+        region (optional, over AWS_ENDPOINT_URL_S3 and AWS_REGION in the environment, or over OCI_ENDPOINT_URL
+        and OCI_REGION with S3_BACKEND=oci)
         '''
         unknown = set(options) - {'bucket', 'prefix', 'endpoint', 'region'}
         if unknown:

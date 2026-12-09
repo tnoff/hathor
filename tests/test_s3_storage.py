@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from s3_client import ObjectStorageException, S3RequestError
+from s3_client import ObjectStorageException, OciConfig, S3RequestError
 
 from hathor import storage as storage_module
 from hathor.exc import HathorException
@@ -174,6 +174,17 @@ def test_from_options_builds_from_the_environment_and_overrides(library):
     over = S3Storage.from_options({'bucket': 'media', 'prefix': 'p', 'endpoint': 'http://store:9000', 'region': 'eu-1'})
     assert (over.prefix, over.config.endpoint, over.config.region) == ('p', 'http://store:9000', 'eu-1')
     assert over.config.access_key_id == 'key'
+
+def test_from_options_builds_an_oci_config_when_the_backend_is_oci(monkeypatch):
+    for name, value in {'S3_BACKEND': 'oci', 'OCI_NAMESPACE': 'ns', 'OCI_RESOURCE_PRINCIPAL_REGION': 'us-sanjose-1',
+                        'OCI_RESOURCE_PRINCIPAL_RPST': '/rpst', 'OCI_RESOURCE_PRINCIPAL_PRIVATE_PEM': '/pem'}.items():
+        monkeypatch.setenv(name, value)
+    plain = S3Storage.from_options({'bucket': 'media'})
+    assert isinstance(plain.config, OciConfig)
+    assert (plain.config.namespace, plain.config.region) == ('ns', 'us-sanjose-1')
+    assert plain.config.endpoint == 'https://objectstorage.us-sanjose-1.oraclecloud.com'
+    over = S3Storage.from_options({'bucket': 'media', 'endpoint': 'http://store:9000', 'region': 'eu-1'})
+    assert (over.config.endpoint, over.config.region, over.config.namespace) == ('http://store:9000', 'eu-1', 'ns')
 
 def test_from_options_refuses_unknown_options():
     with pytest.raises(HathorException, match=r"Unknown object_storage options: \['bukket'\]"):
