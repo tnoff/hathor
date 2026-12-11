@@ -14,7 +14,7 @@ permissions:
 jobs:
   renovate:
     name: Renovate
-    uses: tnoff/github-workflows/.github/workflows/renovate.yml@4389ae80dffba0abcaffe8fb6c15f3683ace1b7d  # renovate-v1.1.10
+    uses: tnoff/github-workflows/.github/workflows/renovate.yml@7e08d473b47ec1055b5cbfd39d841acd8112ec1c  # renovate-v1.1.11
     secrets:
       app_client_id: ${{ secrets.CI_APP_CLIENT_ID }}
       app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
@@ -34,6 +34,6 @@ jobs:
   # once by hand after merging, or PRs run cold until the next schedule.
   tox-cache:
     name: Tox cache warm-up
-    uses: tnoff/github-workflows/.github/workflows/tox.yml@0187ea90447a0943dd20b0ea0483b20c3878e76b  # tox-v1.1.1
+    uses: tnoff/github-workflows/.github/workflows/tox.yml@0ff536841e4ed4e1c2a978d1bf5a4f2869f486de  # tox-v1.2.0
     with:
       warm_only: true
