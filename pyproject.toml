@@ -39,7 +39,7 @@ dependencies = [
     # fails without it. hathor itself is sync
     "SQLAlchemy[asyncio]==2.1.9",
     "validators==0.36.0",
-    "yt-dlp==2026.11.23",
+    "yt-dlp==2026.12.6",
 ]
 
 [project.optional-dependencies]
