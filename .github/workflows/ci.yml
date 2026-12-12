@@ -80,7 +80,7 @@ jobs:
     name: Tox
     needs: metadata
     if: needs.metadata.outputs.only != 'true'
-    uses: tnoff/github-workflows/.github/workflows/tox.yml@0ff536841e4ed4e1c2a978d1bf5a4f2869f486de  # tox-v1.2.0
+    uses: tnoff/github-workflows/.github/workflows/tox.yml@41ceafce4ffb44ac9d536e9fbfb581bb75fa18b4  # tox-v1.2.1
     with:
       # This workflow only runs on pull_request, and a cache saved by a PR is
       # readable by that PR alone. scheduled.yml's `tox-cache` job is the one
