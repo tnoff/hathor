@@ -12,14 +12,14 @@ import time
 from uuid import uuid4
 
 from click.testing import CliRunner
-from opentelemetry import _logs, trace
-from opentelemetry._logs import get_logger_provider
+from opentelemetry import logs as otel_logs, trace
+from opentelemetry.logs import get_logger_provider
 from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_ENDPOINT,
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
@@ -71,8 +71,8 @@ def reset_otel():
             instrumentor.uninstrument()
     trace._TRACER_PROVIDER = None #pylint:disable=protected-access
     trace._TRACER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
-    _logs._internal._LOGGER_PROVIDER = None #pylint:disable=protected-access
-    _logs._internal._LOGGER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
+    otel_logs._internal._LOGGER_PROVIDER = None #pylint:disable=protected-access
+    otel_logs._internal._LOGGER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
     telemetry.TRACER._real_tracer = None #pylint:disable=protected-access
 
 def flush():
