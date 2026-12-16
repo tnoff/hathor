@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.26.0] - 2026-12-16
+
+### Changed
+
+- Listing and checking YouTube videos now calls the YouTube Data API directly over HTTPS instead of through google-api-python-client, which is no longer installed (a much smaller image). The api key is sent in a header rather than the URL, requests time out after 30 seconds, and the calls show up as spans like the other `requests` calls. Retries on rate limits and server errors, and the "daily quota exceeded" message, behave as before.
+
 ## [2.25.7] - 2026-12-16
 
 ### Changed
