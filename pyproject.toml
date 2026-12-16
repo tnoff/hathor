@@ -39,7 +39,7 @@ dependencies = [
     # fails without it. hathor itself is sync
     "SQLAlchemy[asyncio]==2.1.10",
     "validators==0.36.0",
-    "yt-dlp==2026.12.6",
+    "yt-dlp==2026.12.12",
 ]
 
 [project.optional-dependencies]
@@ -47,7 +47,7 @@ test = [
     "pytest==9.2.0",
     "pytest-mock==3.17.0",
     "pytest-cov==7.1.0",
-    "tox==4.68.3",
+    "tox==4.69.1",
     "pylint==4.2.0",
     "requests-mock==1.12.1",
     "bandit==1.9.4",
