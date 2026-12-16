@@ -129,7 +129,6 @@ def test_twitch_api_calls_are_not_proxied(mocker):
 
 def test_client_hands_its_proxy_to_every_manager_and_to_artwork(mocker):
     client = HathorClient(proxy=PROXY, google_api_key='key', twitch_client_id='id', twitch_client_secret='secret')
-    mocker.patch('hathor.podcast.archive.build')
     mocker.patch('hathor.podcast.archive.post', side_effect=lambda *a, **k: None)
     for archive_type in ('rss', 'youtube', 'twitch'):
         assert client._archive_manager(archive_type).proxy == PROXY #pylint:disable=protected-access

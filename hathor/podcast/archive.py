@@ -7,8 +7,6 @@ from time import mktime, monotonic, sleep
 
 from feedparser import USER_AGENT, parse
 from feedparser.http import ACCEPT_HEADER
-from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 from validators import url
 
 from requests import RequestException, get, head, post
@@ -18,6 +16,7 @@ from yt_dlp.utils import DownloadError
 from hathor.exc import EpisodeNotReady, FunctionUndefined, HathorException, InsufficientSpace
 from hathor import utils
 from hathor.podcast.sizing import ensure_fits, ytdlp_download_checked
+from hathor.podcast.youtube_api import YoutubeApi, YoutubeApiError
 
 feed_logger = getLogger(__name__)
 
@@ -101,12 +100,6 @@ YOUTUBE_KNOWN_STREAK_STOP = 3
 # a whole channel -- an aggressive title filter or a wiped database would
 # otherwise walk to the oldest upload.
 YOUTUBE_MAX_PAGES = 20
-# Handed to execute(). The client retries 429, 5xx and the rate-limit flavours
-# of 403 with randomised exponential backoff, and leaves quotaExceeded alone --
-# that one does not recover inside a run.
-YOUTUBE_NUM_RETRIES = 4
-# 403 reasons that mean the daily quota is spent
-YOUTUBE_QUOTA_REASONS = ('quotaExceeded', 'dailyLimitExceeded')
 
 # Shorts sit in the uploads playlist next to everything else and the data api
 # has no field that marks one. The shorts player does the marking instead: it
@@ -140,20 +133,6 @@ def extract_youtube_video_id(youtube_url: str) -> str | None:
         return None
     m = _YOUTUBE_VIDEO_ID_RE.search(youtube_url)
     return m.group('id') if m else None
-
-def youtube_quota_exhausted(error: HttpError) -> bool:
-    '''
-    Check whether an api error means the daily quota is spent. Retrying will not
-    clear it, the quota resets on googles clock.
-    error : Error raised by the google api client
-    '''
-    details = error.error_details or []
-    if isinstance(details, dict):
-        details = [details]
-    for detail in details:
-        if isinstance(detail, dict) and detail.get('reason') in YOUTUBE_QUOTA_REASONS:
-            return True
-    return False
 
 def curl_download(episode_url: str, output_path: Path, proxy: str | None = None) -> int:
     '''
@@ -435,21 +414,37 @@ class YoutubeManager(ArchiveInterface):
             raise HathorException('Google API Key not passed')
         self.ytdlp_options = kwargs.get('ytdlp_options', None) or {}
         self.skip_shorts = kwargs.get('youtube_skip_shorts', False)
-        # Built once and reused. Every call off it goes through _execute
-        self.youtube_api = build('youtube', 'v3', developerKey=self.google_api_key)
+        # Built once and reused. Every call off it goes through _get or _pages
+        self.youtube_api = YoutubeApi(self.google_api_key)
 
-    def _execute(self, request):
+    @staticmethod
+    def _api_error(error: YoutubeApiError) -> Exception:
+        '''Turn a spent quota into something readable, anything else stays as it was'''
+        if error.quota_exhausted:
+            return HathorException('Youtube api daily quota exceeded')
+        return error
+
+    def _get(self, resource: str, **params) -> dict:
         '''
-        Run an api request, retrying the transient rate limits and turning a
-        spent quota into something readable
-        request : Request object from the google api client
+        Run one api request, the transient rate limits are retried by the client
+        resource : Data api resource, such as videos
+        params   : Query parameters
         '''
         try:
-            return request.execute(num_retries=YOUTUBE_NUM_RETRIES)
-        except HttpError as error:
-            if youtube_quota_exhausted(error):
-                raise HathorException('Youtube api daily quota exceeded') from error
-            raise
+            return self.youtube_api.get(resource, **params)
+        except YoutubeApiError as error:
+            raise self._api_error(error) from error
+
+    def _pages(self, resource: str, **params):
+        '''
+        Yield the pages of a list resource, one request each as they are asked for
+        resource : Data api resource, such as playlistItems
+        params   : Query parameters
+        '''
+        try:
+            yield from self.youtube_api.pages(resource, **params)
+        except YoutubeApiError as error:
+            raise self._api_error(error) from error
 
     def _uploads_playlist_id(self, broadcast_id: str) -> str:
         '''
@@ -461,11 +456,12 @@ class YoutubeManager(ArchiveInterface):
             return f'{YOUTUBE_UPLOADS_PLAYLIST_PREFIX}{suffix}'
         # Older channel ids do not carry the uploads id in their name, so ask.
         # One unit, and only for channels that need it.
-        response = self._execute(self.youtube_api.channels().list( #pylint:disable=no-member
+        response = self._get(
+            'channels',
             part='contentDetails',
             id=broadcast_id,
             fields='items(contentDetails/relatedPlaylists/uploads)',
-        ))
+        )
         items = response.get('items') or []
         if not items:
             raise HathorException(f'No youtube channel found for: {broadcast_id}')
@@ -524,13 +520,10 @@ class YoutubeManager(ArchiveInterface):
             'fields': 'nextPageToken,items(snippet(title,description,resourceId/videoId),'
                       'contentDetails/videoPublishedAt)',
         }
-        playlist_items = self.youtube_api.playlistItems() #pylint:disable=no-member
-        req = playlist_items.list(**data_inputs)
         pages = 0
         known_streak = 0
         unknown_streak = 0
-        while req is not None:
-            response = self._execute(req)
+        for response in self._pages('playlistItems', **data_inputs):
             pages += 1
             for item in response['items']:
                 video_id = item['snippet']['resourceId']['videoId']
@@ -593,7 +586,6 @@ class YoutubeManager(ArchiveInterface):
             if pages >= YOUTUBE_MAX_PAGES:
                 self.logger.warning(f'Hit page ceiling {YOUTUBE_MAX_PAGES} on broadcast {broadcast_id}, stopping')
                 return archive_data
-            req = playlist_items.list_next(req, response)
         return archive_data
 
     def _youtube_vod_ready(self, download_url: str) -> bool:
@@ -608,13 +600,14 @@ class YoutubeManager(ArchiveInterface):
             return True
 
         try:
-            resp = self._execute(self.youtube_api.videos().list( #pylint:disable=no-member
+            resp = self._get(
+                'videos',
                 part='snippet,liveStreamingDetails,contentDetails',
                 id=video_id,
                 fields='items(snippet/liveBroadcastContent,'
                        'liveStreamingDetails/actualEndTime,'
                        'contentDetails/duration)',
-            ))
+            )
         except Exception as e: #pylint:disable=broad-except
             self.logger.warning(f'YouTube liveness check failed for {download_url}: {str(e)}')
             return True
