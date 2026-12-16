@@ -1,19 +1,17 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from json import dumps
 import logging
 from pathlib import Path
 import random
 import string
 
-from googleapiclient.errors import HttpError
 import pytest
 from yt_dlp.utils import DownloadError
 
 from hathor.exc import EpisodeNotReady, HathorException, InsufficientSpace
 from hathor.podcast.archive import YoutubeManager, extract_youtube_video_id
-from hathor.podcast.archive import youtube_quota_exhausted
-from hathor.podcast.archive import YOUTUBE_KNOWN_STREAK_STOP, YOUTUBE_MAX_PAGES, YOUTUBE_NUM_RETRIES
+from hathor.podcast.youtube_api import YoutubeApiError
+from hathor.podcast.archive import YOUTUBE_KNOWN_STREAK_STOP, YOUTUBE_MAX_PAGES
 from hathor.podcast.archive import YOUTUBE_SHORTS_UNKNOWN_STOP
 
 from tests import utils as test_utils
@@ -28,81 +26,45 @@ def test_youtube_no_google_key_given():
 YOUTUBE_CHANNEL = 'UCabcdefghijklmnopqrstuv'
 
 
-class MockApiRequest():
-    def __init__(self, response):
-        self._response = response
-        self.execute_calls = []
-
-    def execute(self, num_retries=0):
-        self.execute_calls.append(num_retries)
-        if isinstance(self._response, Exception):
-            raise self._response
-        return self._response
-
-
-class MockApiCollection():
-    '''A collection with a single canned response, such as videos() or channels()'''
-    def __init__(self, response):
-        self._response = response
-        self.list_calls = []
-
-    def list(self, **kwargs):
-        self.list_calls.append(kwargs)
-        return MockApiRequest(self._response)
-
-
-class MockPlaylistItems():
+class MockYoutubeClient():
     '''
-    Serves the given pages in order. list_next returns None once they run out,
-    which is how the google client signals the end of a playlist.
+    Stands in for YoutubeApi. pages are served lazily, one per request, the way
+    the real client does, so pages_served counts what the walk actually asked for.
+    A page that is an exception is raised in place of being served
     '''
-    def __init__(self, pages):
-        self._pages = pages
-        self.list_calls = []
-        self.requests = []
+    def __init__(self, pages=None, videos_response=None, channels_response=None):
+        self.page_list = pages if pages is not None else [{'items': []}]
+        self.responses = {
+            'videos': videos_response if videos_response is not None else {'items': []},
+            'channels': channels_response if channels_response is not None else {'items': []},
+        }
+        self.get_calls = {'videos': [], 'channels': []}
+        self.page_calls = []
         self.pages_served = 0
 
-    def _next_request(self):
-        page = self._pages[self.pages_served]
-        self.pages_served += 1
-        request = MockApiRequest(page)
-        self.requests.append(request)
-        return request
+    def get(self, resource, **params):
+        self.get_calls[resource].append(params)
+        response = self.responses[resource]
+        if isinstance(response, Exception):
+            raise response
+        return response
 
-    def list(self, **kwargs):
-        self.list_calls.append(kwargs)
-        return self._next_request()
-
-    def list_next(self, _request, _response):
-        if self.pages_served >= len(self._pages):
-            return None
-        return self._next_request()
-
-
-class MockYoutubeClient():
-    '''Stands in for the google api client, with only the collections hathor uses'''
-    def __init__(self, pages=None, videos_response=None, channels_response=None):
-        self.playlist_items_mock = MockPlaylistItems(pages if pages is not None else [{'items': []}])
-        self.videos_mock = MockApiCollection(videos_response if videos_response is not None else {'items': []})
-        self.channels_mock = MockApiCollection(channels_response if channels_response is not None else {'items': []})
-
-    def playlistItems(self): #pylint:disable=invalid-name
-        return self.playlist_items_mock
-
-    def videos(self):
-        return self.videos_mock
-
-    def channels(self):
-        return self.channels_mock
+    def pages(self, resource, **params):
+        self.page_calls.append((resource, params))
+        for page in self.page_list:
+            self.pages_served += 1
+            if isinstance(page, Exception):
+                raise page
+            yield page
 
 
 def youtube_manager(mocker, client=None, **kwargs):
     '''
-    Build a YoutubeManager against a mocked google api client. The patch has to
+    Build a YoutubeManager against a mocked api client. The patch has to
     land before construction, the manager builds its api client in __init__
     '''
     client = client if client is not None else MockYoutubeClient()
-    mocker.patch('hathor.podcast.archive.build', return_value=client)
+    mocker.patch('hathor.podcast.archive.YoutubeApi', return_value=client)
     kwargs.setdefault('google_api_key', 'derp')
     return YoutubeManager(logging, **kwargs)
 
@@ -171,7 +133,8 @@ def test_youtube_broadcast_update_reads_uploads_playlist(mocker):
     client = MockYoutubeClient(pages=[playlist_page(playlist_item())])
     manager = youtube_manager(mocker, client)
     manager.broadcast_update(YOUTUBE_CHANNEL)
-    call = client.playlist_items_mock.list_calls[0]
+    resource, call = client.page_calls[0]
+    assert resource == 'playlistItems'
     # search.list costs 100 units a call, playlistItems.list costs 1
     assert call['playlistId'] == f'UU{YOUTUBE_CHANNEL[2:]}'
     # the api default is 5 per page, which spends a call every fifth video
@@ -185,7 +148,7 @@ def test_youtube_broadcast_update_pages_through(mocker):
     ])
     manager = youtube_manager(mocker, client)
     assert len(manager.broadcast_update(YOUTUBE_CHANNEL)) == 4
-    assert client.playlist_items_mock.pages_served == 2
+    assert client.pages_served == 2
 
 
 def test_youtube_broadcast_update_stops_at_known(mocker):
@@ -200,7 +163,7 @@ def test_youtube_broadcast_update_stops_at_known(mocker):
         YOUTUBE_CHANNEL, known_urls=[watch_url(vid) for vid in known])
     assert [e['title'] for e in episode_list] == ['new one']
     # caught up inside the first page, so the second is never fetched
-    assert client.playlist_items_mock.pages_served == 1
+    assert client.pages_served == 1
 
 
 def test_youtube_broadcast_update_known_streak_resets(mocker):
@@ -227,7 +190,7 @@ def test_youtube_broadcast_update_backfill_walks_past_known(mocker):
         YOUTUBE_CHANNEL, known_urls=[watch_url(vid) for vid in known], backfill=True)
     # the gap being filled sits UNDER the known videos, so the streak must not stop the walk
     assert [e['title'] for e in episode_list] == ['older one']
-    assert client.playlist_items_mock.pages_served == 2
+    assert client.pages_served == 2
 
 
 def test_youtube_broadcast_update_backfill_stops_at_max_results(mocker):
@@ -243,7 +206,7 @@ def test_youtube_broadcast_update_backfill_stops_at_max_results(mocker):
         known_urls=[watch_url(vid) for vid in known], backfill=True)
     # max_results is the gap, and is what ends a backfill instead of the streak
     assert [e['title'] for e in episode_list] == ['older one', 'older two']
-    assert client.playlist_items_mock.pages_served == 1
+    assert client.pages_served == 1
 
 
 def test_youtube_broadcast_update_backfill_still_capped_by_page_ceiling(mocker):
@@ -258,7 +221,7 @@ def test_youtube_broadcast_update_backfill_still_capped_by_page_ceiling(mocker):
         YOUTUBE_CHANNEL, max_results=5,
         known_urls=[watch_url(known[0])], backfill=True)
     assert not episode_list
-    assert client.playlist_items_mock.pages_served == YOUTUBE_MAX_PAGES
+    assert client.pages_served == YOUTUBE_MAX_PAGES
 
 
 def test_youtube_broadcast_update_known_beats_filters(mocker):
@@ -273,7 +236,7 @@ def test_youtube_broadcast_update_known_beats_filters(mocker):
         known_urls=[watch_url(vid) for vid in known])
     # a filter that matches nothing must not keep the walk going
     assert not episode_list
-    assert client.playlist_items_mock.pages_served == 1
+    assert client.pages_served == 1
 
 
 def test_youtube_broadcast_update_ignores_unparseable_known(mocker):
@@ -288,7 +251,7 @@ def test_youtube_broadcast_update_page_ceiling(mocker):
     manager = youtube_manager(mocker, client)
     episode_list = manager.broadcast_update(YOUTUBE_CHANNEL)
     assert len(episode_list) == YOUTUBE_MAX_PAGES
-    assert client.playlist_items_mock.pages_served == YOUTUBE_MAX_PAGES
+    assert client.pages_served == YOUTUBE_MAX_PAGES
 
 
 def test_youtube_broadcast_update_legacy_channel_id(mocker):
@@ -297,8 +260,8 @@ def test_youtube_broadcast_update_legacy_channel_id(mocker):
         channels_response={'items': [{'contentDetails': {'relatedPlaylists': {'uploads': 'UUlegacy'}}}]})
     manager = youtube_manager(mocker, client)
     manager.broadcast_update('legacy-channel-name')
-    assert client.channels_mock.list_calls[0]['id'] == 'legacy-channel-name'
-    assert client.playlist_items_mock.list_calls[0]['playlistId'] == 'UUlegacy'
+    assert client.get_calls['channels'][0]['id'] == 'legacy-channel-name'
+    assert client.page_calls[0][1]['playlistId'] == 'UUlegacy'
 
 
 def test_youtube_broadcast_update_channel_not_found(mocker):
@@ -309,55 +272,34 @@ def test_youtube_broadcast_update_channel_not_found(mocker):
     assert 'No youtube channel found for: legacy-channel-name' in str(error.value)
 
 
-def http_error(status, reason):
-    content = dumps({'error': {'code': status, 'message': 'nope',
-                               'errors': [{'reason': reason}]}}).encode('utf-8')
-    return HttpError(HttpResponseMock(status), content, uri='https://example.foo')
-
-
-class HttpResponseMock(dict):
-    def __init__(self, status):
-        super().__init__(status=status)
-        self.status = status
-        self.reason = 'error'
-
-
-def test_youtube_broadcast_update_asks_for_retries(mocker):
-    client = MockYoutubeClient(pages=[playlist_page(playlist_item())])
-    manager = youtube_manager(mocker, client)
-    manager.broadcast_update(YOUTUBE_CHANNEL)
-    # the google client backs off on 429, 5xx and the rate limit 403s by itself,
-    # but only when asked for retries
-    assert client.playlist_items_mock.requests[0].execute_calls == [YOUTUBE_NUM_RETRIES]
+def test_youtube_manager_gets_its_own_api_client_with_the_key(mocker):
+    api = mocker.patch('hathor.podcast.archive.YoutubeApi')
+    YoutubeManager(logging, google_api_key='derp')
+    api.assert_called_once_with('derp')
 
 
 def test_youtube_broadcast_update_quota_exceeded(mocker):
-    client = MockYoutubeClient(pages=[http_error(403, 'quotaExceeded')])
+    client = MockYoutubeClient(pages=[YoutubeApiError('quota', status=403, reasons=('quotaExceeded',))])
     manager = youtube_manager(mocker, client)
     with pytest.raises(HathorException) as error:
         manager.broadcast_update(YOUTUBE_CHANNEL)
     assert 'Youtube api daily quota exceeded' in str(error.value)
 
 
-def test_youtube_broadcast_update_other_http_error(mocker):
-    client = MockYoutubeClient(pages=[http_error(404, 'notFound')])
+def test_youtube_broadcast_update_quota_exceeded_on_channel_lookup(mocker):
+    client = MockYoutubeClient(channels_response=YoutubeApiError('quota', status=403, reasons=('dailyLimitExceeded',)))
     manager = youtube_manager(mocker, client)
-    with pytest.raises(HttpError):
+    with pytest.raises(HathorException) as error:
+        manager.broadcast_update('legacy-channel-name')
+    assert 'Youtube api daily quota exceeded' in str(error.value)
+
+
+def test_youtube_broadcast_update_other_api_error(mocker):
+    client = MockYoutubeClient(pages=[YoutubeApiError('gone', status=404, reasons=('notFound',))])
+    manager = youtube_manager(mocker, client)
+    with pytest.raises(YoutubeApiError):
         manager.broadcast_update(YOUTUBE_CHANNEL)
 
-
-@pytest.mark.parametrize('details,expected', [
-    ([{'reason': 'quotaExceeded'}], True),
-    ([{'reason': 'dailyLimitExceeded'}], True),
-    ([{'reason': 'rateLimitExceeded'}], False),
-    ({'reason': 'quotaExceeded'}, True),
-    ('a string body', False),
-    ([], False),
-])
-def test_youtube_quota_exhausted_shapes(details, expected):
-    error = http_error(403, 'quotaExceeded')
-    error.error_details = details
-    assert youtube_quota_exhausted(error) is expected
 
 class MockHeadResponse():
     def __init__(self, status_code, location=None):
@@ -450,7 +392,7 @@ def test_youtube_broadcast_update_short_keeps_known_streak(mocker):
     # a skipped short is never stored, so counting it as new would restart the
     # streak and keep a shorts heavy channel paging to the ceiling every sync
     assert not episode_list
-    assert client.playlist_items_mock.pages_served == 1
+    assert client.pages_served == 1
 
 
 @pytest.mark.parametrize('status,location', [
@@ -484,7 +426,7 @@ def test_youtube_broadcast_update_stops_on_shorts_check_failure_streak(mocker):
     # a dead shorts player cannot classify anything, and every check costs a
     # full timeout, so the walk gives up instead of paging to the ceiling
     assert len(calls) == YOUTUBE_SHORTS_UNKNOWN_STOP
-    assert client.playlist_items_mock.pages_served == 1
+    assert client.pages_served == 1
 
 
 def test_youtube_broadcast_update_shorts_failure_streak_resets(mocker):

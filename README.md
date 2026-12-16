@@ -230,12 +230,12 @@ message and in a traceback. Nothing else on the record, such as extra fields, is
 podcast (`hathor.podcast.sync`: `podcast_id`, `podcast_name`, `archive_type`, `new_episodes`) and each
 episode download (`hathor.episode.download`: `episode_id`, `podcast_id`, `archive_type`), and below those
 the steps that can take time: `hathor.broadcast_update` (listing a feed or channel), `hathor.archive_download`,
-`hathor.tag_update` and `hathor.cleanup`. Every HTTP call made with `requests` (feeds, artwork, the YouTube and
+`hathor.tag_update` and `hathor.cleanup`. Every HTTP call made with `requests` (feeds, artwork, the YouTube Data API and the
 Twitch checks) is a span too, from the standard `opentelemetry-instrumentation-requests`. A step that raises
 is marked as an error with the exception recorded. Feed URLs are never span attributes, and every URL in a
 span (the `requests` ones included, and the exception messages) has its query string, fragment and
-`user:password@` hidden before it leaves the process. Calls made by `yt-dlp`, `feedparser` and the Google API
-client do not use `requests`, so only the step around them is a span. Database statements are spans as well
+`user:password@` hidden before it leaves the process. Calls made by `yt-dlp` and `feedparser`
+do not use `requests`, so only the step around them is a span. Database statements are spans as well
 (`opentelemetry-instrumentation-sqlalchemy`: the statement text with its parameters left as placeholders), so a
 sync that finds new episodes produces a span for each query it makes. Drop the ones you do not want in the
 collector.

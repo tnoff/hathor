@@ -38,8 +38,7 @@ def test_youtube_skip_shorts_default_off():
     assert client.youtube_skip_shorts is False
 
 
-def test_youtube_skip_shorts_reaches_the_manager(mocker):
-    mocker.patch('hathor.podcast.archive.build')
+def test_youtube_skip_shorts_reaches_the_manager():
     client = HathorClient(google_api_key='derp', youtube_skip_shorts=True)
     manager = client._archive_manager('youtube') #pylint:disable=protected-access
     assert manager.skip_shorts is True
