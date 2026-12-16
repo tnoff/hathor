@@ -1,0 +1,234 @@
+name: CD
+
+# Runs on every push to the default branch. One job does the whole release in ONE run: it folds the pending
+# changelog fragments, pushes the fold commit with `[skip ci]` (so that push starts no second run), tags that
+# same commit, creates the GitHub release, and tells fleet-mirror to push the repo to its GitLab copy.
+#
+# It also builds and pushes the image and dispatches the docker-apps bump (push-image, trigger-bump), when VERSION changed
+# and an image input changed: a new image goes out with a version bump, never without one. (The old release.yml pushed an
+# image on EVERY merge, docs-only ones included.)
+#
+# This replaces release.yml's two-pass design (a fold run, then a tag run triggered by the fold push), mirror.yml
+# (which also fired on the tag push) and techdocs-publish.yml. A merge that cuts a release used to start two
+# Release runs and three Mirror runs.
+#
+# What runs depends on what the push changed (see the `scope` step): the release steps only when VERSION moved,
+# the TechDocs job only when the docs changed, and the mirror on every push. A docs-only merge therefore checks
+# out, mirrors and publishes the docs, and mints no App token for a release. A fragment merged WITHOUT a version
+# bump waits in changelog.d/ and is folded by the next bump, instead of failing the fold (assemble-changelog
+# refuses to file a fragment under a version that is already released).
+#
+# The pushes are made with GitHub Apps, not GITHUB_TOKEN: the branch ruleset names them as bypass actors, and a
+# push made with GITHUB_TOKEN could not reach a protected main.
+
+on:
+  push:
+    branches:
+      - main
+
+# One run at a time, none cancelled: a queued run folds on the branch tip (assemble-changelog moves there first),
+# but two runs pushing together would still race.
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    outputs:
+      image: ${{ steps.scope.outputs.image }}
+      tox: ${{ steps.scope.outputs.tox }}
+      release: ${{ steps.scope.outputs.release }}
+      docs: ${{ steps.scope.outputs.docs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          # The actions below push with an App token; the checkout's own credentials would win over it.
+          persist-credentials: false
+
+      # techdocs-publish.yml used to filter on `paths:`. A job cannot, so decide here. A push whose previous
+      # head is not in the clone (a force push) does everything.
+      #
+      #   image    Dockerfile, pyproject.toml, hathor/ or hathor_smoke/ changed (`COPY . .` puts every file in the image layer;
+      #            this is the list that changes what runs): build and push the image, and ask docker-apps to bump its pin.
+      #   tox      pyproject.toml or tox.ini changed: re-warm the .tox cache (its key hashes them).
+      #   release  VERSION changed: the merge is a release, so fold, tag and release it.
+      #   docs     docs/, mkdocs.yml, catalog-info.yaml or a root page docs/ symlinks to (README) changed: publish the TechDocs.
+      - name: Scope of the push
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          image=true
+          tox=true
+          release=true
+          docs=true
+          if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            files="$(git diff --name-only "${BEFORE}" "${AFTER}")"
+            image=false
+            tox=false
+            release=false
+            docs=false
+            if printf '%s\n' "${files}" | grep -qE '^(Dockerfile|pyproject\.toml|hathor/.*|hathor_smoke/.*)$'; then
+              image=true
+            fi
+            if printf '%s\n' "${files}" | grep -qE '^(pyproject\.toml|tox\.ini|[^/]+/pyproject\.toml)$'; then
+              tox=true
+            fi
+            if printf '%s\n' "${files}" | grep -qxF 'VERSION'; then
+              release=true
+            fi
+            if printf '%s\n' "${files}" | grep -qE '^(docs/|mkdocs\.yml$|catalog-info\.yaml$|(README)\.md$)'; then
+              docs=true
+            fi
+          fi
+          echo "image: ${image}"
+          echo "tox: ${tox}"
+          echo "release: ${release}"
+          echo "docs: ${docs}"
+          {
+            echo "image=${image}"
+            echo "tox=${tox}"
+            echo "release=${release}"
+            echo "docs=${docs}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The changelog App, not tnoff-ci: the only identity that may push the fold commit to a protected main
+      # (tnoff/terraform#341). tag and mirror-dispatch use tnoff-ci.
+      - name: Assemble changelog
+        id: assemble
+        if: steps.scope.outputs.release == 'true'
+        uses: tnoff/github-workflows/actions/assemble-changelog@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-assemble-changelog-v1.0.0
+        with:
+          app_client_id: ${{ secrets.CHANGELOG_APP_CLIENT_ID }}
+          app_private_key: ${{ secrets.CHANGELOG_APP_PRIVATE_KEY }}
+
+      # Tags the checked-out commit, which is the fold commit when there was one.
+      - name: Tag
+        id: tag
+        if: steps.scope.outputs.release == 'true'
+        uses: tnoff/github-workflows/actions/tag@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-tag-v1.0.0
+        with:
+          app_client_id: ${{ secrets.CI_APP_CLIENT_ID }}
+          app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+
+      - name: Release
+        if: steps.scope.outputs.release == 'true'
+        uses: tnoff/github-workflows/actions/release@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-release-v1.0.0
+        with:
+          version: ${{ steps.tag.outputs.version }}
+          tag_created: ${{ steps.tag.outputs.tag_created }}
+
+      # Last, and even when an earlier step failed: the merge is on main either way and the mirror should see it
+      # (and the tag, when there is one). It never fails the run (fail_on_error defaults false); the hourly sweep
+      # backstops a dropped dispatch.
+      - name: Mirror to GitLab
+        if: ${{ !cancelled() }}
+        uses: tnoff/github-workflows/actions/mirror-dispatch@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-mirror-dispatch-v1.0.0
+        with:
+          app_client_id: ${{ secrets.CI_APP_CLIENT_ID }}
+          app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          source_sha: ${{ steps.assemble.outputs.sha || github.sha }}
+
+  # Builds the image for linux/arm64 (the shared default; the cluster is OKE Ampere and the default runner is the native
+  # arm64 one, so nothing is emulated) and pushes it to OCIR, then asks docker-apps to bump its pin. Only when VERSION
+  # changed AND an image input changed: the image and the version go hand in hand, so a merge that touches the source
+  # without a bump (a fragment waiting for the next release, say) pushes nothing. Runs on the merge commit, once:
+  # the changelog fold commit starts no run of its own, so the old "not on the fold commit" guard is gone. Needs the
+  # release job only to run after it; `!cancelled()` keeps an image push independent of a failed release, as before.
+  # Fails open: an unknown previous head (a force push) builds anyway, because a build that did not need to happen
+  # costs minutes and a build that silently did not happen leaves docker-apps pinned to a stale image.
+  push-image:
+    name: Push image
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.release == 'true' && needs.release.outputs.image == 'true' }}
+    # Logs in to OCIR with a short-lived token from this job's GitHub OIDC identity, not a stored credential
+    # (tnoff/terraform#180). OCI maps this repo's push to main to a user that may push only this repo's OCIR
+    # repositories (terraform-admin ocir-pushers.tf); that trust is keyed on the push, not this file's name.
+    permissions:
+      contents: read
+      id-token: write
+    uses: tnoff/github-workflows/.github/workflows/docker-push-oidc.yml@5a6f80dffddfa833301b438ec9b2052d7f2c24f2  # docker-push-oidc-v1.0.0
+    # registry / namespace / repo_name are INPUTS, not secrets: GitHub refuses to set a job output containing secret
+    # material, so as secrets the `image` output came back empty and trigger-bump sent a blank IMAGE_NAME.
+    with:
+      oidc_exchange_domain_url: ${{ vars.OIDC_EXCHANGE_DOMAIN_URL }}
+      oidc_exchange_client_id: ${{ vars.OIDC_EXCHANGE_CLIENT_ID }}
+      registry: ${{ vars.OCI_REGISTRY }}
+      namespace: ${{ vars.OCI_NAMESPACE }}
+      repo_name: ${{ vars.OCI_REPO_NAME }}
+    secrets:
+      oidc_exchange_client_secret: ${{ secrets.OIDC_EXCHANGE_CLIENT_SECRET }}
+      oci_tenancy_ocid: ${{ secrets.OCI_TENANCY_OCID }}
+
+  trigger-bump:
+    name: Trigger docker-apps bump
+    needs: push-image
+    uses: tnoff/github-workflows/.github/workflows/trigger-bump-dispatch.yml@7e08d473b47ec1055b5cbfd39d841acd8112ec1c  # trigger-bump-dispatch-v1.0.2
+    with:
+      bump_source: hathor
+      image: ${{ needs.push-image.outputs.image }}
+      image_tag: ${{ needs.push-image.outputs.secondary_tag }}
+    secrets:
+      app_client_id: ${{ secrets.CI_APP_CLIENT_ID }}
+      app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+
+  # Re-warms the .tox cache when its key changes. The key hashes the root pyproject.toml, each package's
+  # pyproject.toml and tox.ini, and has no restore-keys fallback, so a merge that changes any of them leaves every
+  # later pull request on a cold cache until a warm-up runs for the new key. Pull requests only restore (a cache
+  # saved from a PR ref is not visible to other PRs); scheduled.yml's weekly run refreshes entries before GitHub
+  # evicts them after 7 days without a hit, and this closes the gap in between. Keep the patterns in the `scope`
+  # step in step with the hashFiles() inputs in the tox action.
+  tox-cache:
+    name: Tox cache (${{ matrix.python }})
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.tox == 'true' }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.13', '3.14', '3.15']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Warm the tox cache
+        uses: tnoff/github-workflows/actions/tox@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-tox-v1.0.0
+        with:
+          python_version: ${{ matrix.python }}
+          warm_only: 'true'
+
+  # Builds this repo's mkdocs.yml + docs/ with @techdocs/cli and publishes to the S3-compatible TechDocs bucket.
+  # The backstage backend runs with techdocs.builder: external because it has no Docker, so something else has
+  # to build and publish -- see docker-apps + tnoff/backstage#20.
+  #
+  # Publishes with a short-lived OCI token from this job's GitHub OIDC identity, not a stored S3 key
+  # (tnoff/terraform#217). OCI maps this repo's push to main to the user that may write only its own
+  # default/component/ prefix in the TechDocs bucket (tnoff/terraform oci/techdocs-publishers.tf). That trust is
+  # keyed on the push's `sub`, not on a workflow file name, so folding techdocs-publish.yml into this file keeps it.
+  techdocs:
+    name: Publish TechDocs
+    needs: release
+    if: needs.release.outputs.docs == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: tnoff/github-workflows/.github/workflows/techdocs-publish-oidc.yml@717d50d682ec44c1e8a7b73e18f12a90735cc4d8  # techdocs-publish-oidc-v1.1.2
+    with:
+      entity_ref: default/Component/hathor
+      techdocs_bucket_name: backstage_techdocs
+      oidc_exchange_domain_url: ${{ vars.OIDC_EXCHANGE_DOMAIN_URL }}
+      oidc_exchange_client_id: ${{ vars.OIDC_EXCHANGE_CLIENT_ID }}
+    secrets:
+      oidc_exchange_client_secret: ${{ secrets.OIDC_EXCHANGE_CLIENT_SECRET }}
+      oci_tenancy_ocid: ${{ secrets.OCI_TENANCY_OCID }}
