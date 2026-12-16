@@ -8,7 +8,7 @@ For setup, test, and lint commands see [DEVELOPMENT.md](DEVELOPMENT.md). For use
 
 Add `changelog.d/<short-slug>.md` to the PR: one paragraph in the past tense about what changed for someone running hathor (what they will see, not which functions moved). On release the workflow folds the fragments into `CHANGELOG.md` and deletes them, so never edit `CHANGELOG.md` by hand and never put two changes in one fragment.
 
-Also bump `VERSION` (the single source of truth; `pyproject.toml` reads it) in the same PR when the change touches `hathor/`, `hathor_smoke/`, `Dockerfile` or dependencies: a patch for a `fix:`, a minor for a `feat:`. Merging a bump to `main` is what cuts the release. A change that ships nothing (docs, tests, CI) gets a fragment and no bump, and waits for the next release to be folded in. Renovate branches named `renovate/dev-*` get both from CI, so do not add them by hand. A PR without a fragment, or a code change without a bump, is not finished. See [DEVELOPMENT.md](DEVELOPMENT.md#releasing).
+Also bump `VERSION` (the single source of truth; `pyproject.toml` reads it) in the same PR when the change touches `hathor/`, `hathor_smoke/`, `Dockerfile` or dependencies: a patch for a `fix:`, a minor for a `feat:`. Merging a bump to `main` is what cuts the release. A change that ships nothing (docs, tests) gets a fragment and no bump, and waits for the next release to be folded in. A change to CI alone (only `.github/`) gets neither a fragment nor a bump. Renovate branches named `renovate/dev-*` get both from CI, so do not add them by hand. A PR without a fragment, or a code change without a bump, is not finished. See [DEVELOPMENT.md](DEVELOPMENT.md#releasing).
 
 ## Architecture
 
@@ -110,7 +110,7 @@ Shared `render_output(data, as_json)` used by both CLIs. Every command result fl
 - **A new check** is a function `(smoke, state) -> detail` in `checks.py` that raises `SmokeFailure` (or lets a `requests` error through) and is added to `CHECKS`. Checks do not stop each other; one that needs the index calls `index_of(state)`, which fails with a clear message when the index check did not pass.
 - **XML is counted or fed to `feedparser`, never parsed with ElementTree**: that needs a bandit suppression, and the feeds are the real check anyway.
 - `WRONG_SEGMENT` is not called a token because bandit's B105 flags any constant with that name.
-- A new package needs adding to `tox.ini` (pylint, bandit, `--cov`) and to the image-input filter in `.github/workflows/ci.yml`, or a change to it is not linted or does not build the image on a PR.
+- A new package needs adding to `tox.ini` (pylint, bandit, `--cov`) and to the image-input and `tests` filters in `.github/workflows/ci.yml` and the image filter in `cd.yml`, or a change to it is not linted, does not build the image on a PR and does not ship one on merge.
 
 ### Plugin System
 

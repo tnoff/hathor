@@ -163,40 +163,53 @@ docker build -t hathor .
 ```
 
 Built and scanned on every PR that touches an image input (`Dockerfile`,
-`pyproject.toml`, `VERSION`, `hathor/`, `hathor_smoke/`) via the shared `tnoff/github-workflows`
+`pyproject.toml`, `hathor/`, `hathor_smoke/`) via the shared `tnoff/github-workflows`
 `docker-build-check.yml`. It is not pushed from CI on PRs; see Releasing.
 
 ## Releasing
 
-Every PR adds a changelog fragment, `changelog.d/<short-slug>.md`: one paragraph, past tense, about
-what changed for someone running hathor. A PR that changes `hathor/`, `hathor_smoke/`, the
-`Dockerfile` or dependencies also bumps `VERSION`: patch for a `fix:`, minor for a `feat:`. A
-change that ships nothing (docs, tests, CI) has a fragment and no bump, and is folded into the
-changelog by the next release. Renovate's `renovate/dev-*` branches get both from the `Bump version`
-job, so they are not done by hand.
+Every PR that changes what ships adds a changelog fragment, `changelog.d/<short-slug>.md`: one paragraph, past
+tense, about what changed for someone running hathor. A PR that changes `hathor/`, `hathor_smoke/`, the
+`Dockerfile` or dependencies also bumps `VERSION`: patch for a `fix:`, minor for a `feat:`. A change that ships
+nothing (docs, tests) has a fragment and no bump, and is folded into the changelog by the next release; a change to
+CI alone has neither. Renovate's `renovate/dev-*` branches get both from the `Bump version` job, so they are not
+done by hand.
 
-`VERSION` at the repo root is the source of truth. Merging a bump to
-`main` runs `.github/workflows/release.yml`, which assembles the
-changelog, tags, and creates the GitHub release (shared workflows from
-`tnoff/github-workflows`). No package is published to PyPI.
+`VERSION` at the repo root is the source of truth, and only a push that changes it is a release. Merging a bump to
+`main` runs `.github/workflows/cd.yml`: one job folds the changelog fragments into `CHANGELOG.md`, pushes that commit
+with a skip-CI marker so it starts no second run, tags it, creates the GitHub release and asks fleet-mirror to mirror
+the repo. Every push to `main` is mirrored; a push that does not change `VERSION` does no release work, so a
+fragment merged without a bump waits in `changelog.d/` for the next one. No package is published to PyPI.
 
-On the same push, **every merge to `main`** also builds the image for
-`linux/arm64` (the cluster is OKE Ampere) and pushes it to OCIR as
-`iad.ocir.io/tnoff/hathor:<short sha>` (plus `latest`) with the shared
-`docker-push-oidc.yml` (logging in with the job's GitHub OIDC identity, no stored
-OCIR credential), then dispatches `bump-image-pin` with source `hathor` so
-docker-apps opens a PR that rewrites its pin. There is no path filter and no
-manual trigger, so a docs-only merge also produces an image and a bump PR;
-docker-apps closes the older open bump PRs for the same producer, so they do
-not pile up. The one skip is the changelog fold commit (`docs: assemble
-changelog ...`), which is a bot commit and not a merge, so an image is never
+**The image is pushed with the release, not with every merge.** When `VERSION` changed and an image input changed
+too (`Dockerfile`, `pyproject.toml`, `hathor/`, `hathor_smoke/`), the same run builds the image for `linux/arm64`
+(the cluster is OKE Ampere) and pushes it to OCIR as `iad.ocir.io/tnoff/hathor:<short sha>` (plus `latest`) with the
+shared `docker-push-oidc.yml` (logging in with the job's GitHub OIDC identity, no stored OCIR credential), then
+dispatches `bump-image-pin` with source `hathor` so docker-apps opens a PR that rewrites its pin. The image and the
+version go hand in hand: a merge to `main` that changes the source without bumping `VERSION` (and a docs-only merge)
+pushes no image and opens no bump PR. Since the changelog fold commit starts no run of its own, an image is never
 pushed twice for the same code.
 
-If a push failed (a registry or base image problem) there is no manual run to
-retry it: re-run the failed jobs of that workflow run in the Actions tab, or
-push a new commit to `main`.
+If a push failed (a registry or base image problem) there is no manual run to retry it: re-run the failed jobs of that
+workflow run in the Actions tab, or push a new commit that bumps `VERSION`.
 
-The push needs repository variables `OCI_REGISTRY`, `OCI_NAMESPACE` and
-`OCI_REPO_NAME`, plus `OIDC_EXCHANGE_DOMAIN_URL` and `OIDC_EXCHANGE_CLIENT_ID`, and secrets
-`OIDC_EXCHANGE_CLIENT_SECRET` and `OCI_TENANCY_OCID` (tnoff/terraform#180), alongside the
-`CI_APP_CLIENT_ID` / `CI_APP_PRIVATE_KEY` pair the release already uses.
+The push needs repository variables `OCI_REGISTRY`, `OCI_NAMESPACE` and `OCI_REPO_NAME`, plus
+`OIDC_EXCHANGE_DOMAIN_URL` and `OIDC_EXCHANGE_CLIENT_ID`, and secrets `OIDC_EXCHANGE_CLIENT_SECRET` and
+`OCI_TENANCY_OCID` (tnoff/terraform#180), alongside the `CI_APP_CLIENT_ID` / `CI_APP_PRIVATE_KEY` pair the release
+already uses.
+
+## Workflows
+
+Three files in `.github/workflows/`, plus the fleet failure notifier:
+
+- `ci.yml` runs on pull requests. The `CI result` job is the one the branch ruleset requires. Which jobs run
+  depends on the files changed: the tests when `hathor/`, `hathor_smoke/`, `tests/`, `pyproject.toml`, `tox.ini`, `.pylintrc*` or
+  `.github/` change; the image build when the Dockerfile, `pyproject.toml`, `hathor/` or `hathor_smoke/` change; the workflow contracts check
+  when `.github/` changes. The secret scan always runs. The lists are in the `changes` job, so a new top-level
+  source directory has to be added there.
+- `cd.yml` runs on pushes to `main`: the release, the image push and docker-apps bump (when `VERSION` and an image
+  input changed), the mirror, the docs, and a tox cache re-warm when `pyproject.toml` or `tox.ini` changed.
+- `scheduled.yml` runs weekly, and by hand from the Actions tab. The weekly run does Renovate, branch cleanup and
+  a full tox run on every interpreter (the coverage report is kept as an artifact for 30 days, and a failure
+  alerts like any other). A manual run does Renovate only, unless you tick branch cleanup or set `tox` to `cache`
+  (build the environments and save the cache for pull requests) or `full`.

@@ -1,16 +1,15 @@
 name: CI
 
-# Pull-request checks, ported from .gitlab-ci.yml's pr-check and test stages.
-# Shared jobs come from tnoff/github-workflows, SHA-pinned the same way the
-# GitLab `include:` refs were; Renovate's github-actions manager keeps the
-# pins current.
+# Pull-request checks. One file per concern (this, cd.yml, scheduled.yml), and as few jobs as readable:
+# the lint-style checks share one job, each Python version is one job, and `CI result` is the one name the
+# branch ruleset requires. Shared logic comes from tnoff/github-workflows, SHA-pinned; Renovate's
+# github-actions manager keeps the pins current.
 
 on:
   pull_request:
 
-# One in-flight run per PR. Renovate force-pushes on rebase
-# (rebaseWhen: behind-base-branch), and without this every rebase leaves its
-# predecessor running to completion.
+# One in-flight run per PR. Renovate force-pushes on rebase (rebaseWhen: behind-base-branch), and without this
+# every rebase leaves its predecessor running to completion.
 concurrency:
   group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -19,28 +18,32 @@ permissions:
   contents: read
 
 jobs:
-  # A PR that touches only catalog-info.yaml or renovate.json changes nothing any
-  # job here inspects: no source, no image input, no packaging metadata, no
-  # workflow. So all of them gate on this and CI reduces to the aggregate.
+
+  # Decides which checks a PR needs, from the files it changes. One output per group, because the groups
+  # differ: the tests do not care about the README, the image build does not care about the tests.
   #
-  # This MUST stay a job-level `if:` and never become a workflow-level
-  # `paths-ignore`. The branch ruleset requires the `CI result` context;
-  # `paths-ignore` stops the whole workflow, so that context never reports at all
-  # -- and a required check that never reports blocks the PR forever, where a
-  # SKIPPED job scores as success. The two failure modes look nothing alike.
+  #   tests      hathor/, hathor_smoke/, tests/, pyproject.toml, tox.ini, .pylintrc*, .github/
+  #   image      Dockerfile, pyproject.toml, hathor/, hathor_smoke/
+  #   workflows  .github/
   #
-  # Two files, named exactly, anchored. Not a prefix, not a glob, not a
-  # deny-list of "things that feel unimportant": a list that grows by feel is one
-  # somebody eventually adds a file to that did matter.
+  # This is an ALLOW-list: a path not named here runs nothing. So a new top-level source directory (a move to
+  # src/, say) must be added to `tests` or its changes ship untested. The secret scan is not gated at all:
+  # a committed token is exactly what a docs-only PR can carry.
   #
-  # An empty or unreadable diff yields false, which runs everything.
-  metadata:
-    name: Detect metadata-only change
+  # This MUST stay a job-level `if:` on the jobs below and never become a workflow-level `paths:` filter. The
+  # branch ruleset requires the `CI result` context; `paths` stops the whole workflow, so that context never
+  # reports at all -- and a required check that never reports blocks the PR forever, where a SKIPPED job scores
+  # as success. The two failure modes look nothing alike.
+  #
+  # An empty diff runs everything. A git error fails this job (set -e), which fails `CI result`: the PR is
+  # blocked rather than quietly skipped.
+  changes:
+    name: Detect what changed
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
     outputs:
-      only: ${{ steps.filter.outputs.only }}
+      tests: ${{ steps.filter.outputs.tests }}
+      image: ${{ steps.filter.outputs.image }}
+      workflows: ${{ steps.filter.outputs.workflows }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -55,88 +58,80 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --quiet origin "${BASE_REF}"
           FILES="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-          ONLY=false
-          if [ -n "${FILES}" ]; then
-            OTHER="$(printf '%s\n' "${FILES}" | grep -vE '^(catalog-info\.yaml|renovate\.json)$' || true)"
-            [ -z "${OTHER}" ] && ONLY=true
-          fi
           echo "changed files:"
           printf '%s\n' "${FILES}" | sed -n 's/^/  /p'
-          echo "metadata-only: ${ONLY}"
-          echo "only=${ONLY}" >> "$GITHUB_OUTPUT"
 
-  secrets:
-    name: Scan for secrets
-    needs: metadata
-    if: needs.metadata.outputs.only != 'true'
-    uses: tnoff/github-workflows/.github/workflows/trufflehog.yml@b56606873ed2a7885779f3106a6beaeda4a30e28  # trufflehog-v1.0.3
+          # Sets the output to true when any changed file matches the pattern. No files at all means
+          # something is off (or an empty PR), so run everything.
+          flag() {
+            local name="$1" pattern="$2" value=false
+            if [ -z "${FILES}" ] || printf '%s\n' "${FILES}" | grep -qE "${pattern}"; then
+              value=true
+            fi
+            echo "${name}: ${value}"
+            echo "${name}=${value}" >> "$GITHUB_OUTPUT"
+          }
+          flag tests '^(hathor/|hathor_smoke/|tests/|pyproject\.toml$|tox\.ini$|\.pylintrc|\.github/)'
+          flag image '^(Dockerfile$|pyproject\.toml$|hathor/|hathor_smoke/)'
+          flag workflows '^\.github/'
 
-  # extra_apt is deliberately empty. The GitLab job ran on ci-base-images,
-  # advertised as "build-essential + git + ffmpeg + postgresql", but that was
-  # the fleet-wide Python base rather than this repo's requirement -- feedparser,
-  # mutagen, yt-dlp, SQLAlchemy, google-api-python-client and requests all ship
-  # wheels, and nothing under hathor/, hathor_smoke/ or tests/ shells out to a binary.
-  tox:
-    name: Tox
-    needs: metadata
-    if: needs.metadata.outputs.only != 'true'
-    uses: tnoff/github-workflows/.github/workflows/tox.yml@41ceafce4ffb44ac9d536e9fbfb581bb75fa18b4  # tox-v1.2.1
-    with:
-      # This workflow only runs on pull_request, and a cache saved by a PR is
-      # readable by that PR alone. scheduled.yml's `tox-cache` job is the one
-      # place that saves; PRs restore from it (tox-v1.1.0 restore-keys).
-      cache_save_on_pull_request: false
-
-  # Reimplements .image-build-rules' `changes:` block. This repo's Dockerfile
-  # uses `COPY . .`, so strictly every file lands in the image layer; the list
-  # below is what actually changes runtime behaviour, which is the same
-  # positive list GitLab used. Doc-only and test-only PRs skip the build.
+  # Secret scan and workflow contracts in one job (composite actions, so one runner and one checkout).
   #
-  # Done with git rather than a path-filter action to avoid another pinned
-  # dependency for ~10 lines of shell. A workflow-level `paths:` filter would
-  # be wrong: it would gate the secret scan and the tox matrix too.
-  changes:
-    name: Detect image-input changes
-    needs: metadata
-    if: needs.metadata.outputs.only != 'true'
+  # The scan always runs. The contracts check runs when a workflow changed: it catches a `uses:` whose inputs
+  # or secrets no longer match the pinned callee. That mismatch fails the calling workflow at STARTUP -- no job
+  # is created, no check reports, and no `workflow_run` event fires -- so neither the checks list nor
+  # notify-failure.yml can see it. It is how one upstream secret rename left `Release` dead in nine repos for
+  # five days in September 2026.
+  checks:
+    name: Secrets and workflow contracts
+    needs: changes
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-    outputs:
-      image: ${{ steps.filter.outputs.image }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Filter
-        id: filter
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --quiet origin "${BASE_REF}"
-          MATCH=false
-          while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            case "$f" in
-              Dockerfile|pyproject.toml|VERSION|hathor/*|hathor_smoke/*) MATCH=true; break ;;
-            esac
-          done <<< "$(git diff --name-only "origin/${BASE_REF}...HEAD")"
-          echo "image inputs changed: ${MATCH}"
-          echo "image=${MATCH}" >> "$GITHUB_OUTPUT"
+      - name: Scan for secrets
+        uses: tnoff/github-workflows/actions/trufflehog@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-trufflehog-v1.0.0
 
-  # GitLab ran the build and the image scan as two jobs, shipping the image
-  # between them as a tarball through an object-storage bucket.
-  # docker-build-check does both in one job, so the bucket, the upload and the
-  # download are gone.
+      - name: Check workflow contracts
+        if: needs.changes.outputs.workflows == 'true'
+        uses: tnoff/github-workflows/actions/check-workflow-contracts@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-check-workflow-contracts-v1.0.0
+
+  # One job per interpreter, in parallel. The versions are the `env_list` in tox.ini: keep the two in step.
+  # No system libraries are needed: the dependencies ship wheels.
+  test:
+    name: Tests (${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.tests == 'true'
+    runs-on: ubuntu-26.04
+    strategy:
+      # One failing interpreter should not hide the others.
+      fail-fast: false
+      matrix:
+        python: ['3.13', '3.14', '3.15']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The changed-lines coverage check, on the highest interpreter only, needs the merge base.
+          fetch-depth: 0
+
+      - name: Tox
+        uses: tnoff/github-workflows/actions/tox@be837b32597f9024bac434524b8e1c2dd7264fb8  # action-tox-v1.0.0
+        with:
+          python_version: ${{ matrix.python }}
+          diff_cover: ${{ matrix.python == '3.15' }}
+          # This workflow only runs on pull_request, and a cache saved by a PR is readable by that PR alone.
+          # scheduled.yml's `tox` job is the one place that saves; PRs restore from it.
+          cache_save_on_pull_request: 'false'
+
+  # Builds the Dockerfile and scans the result (docker-build-check does both in one job; it needs a Docker daemon, so
+  # it stays a reusable-workflow call). Pushing happens in cd.yml, on a merge that bumps VERSION.
   #
-  # CI only builds and scans; it never pushes. The image is pushed, and the
-  # docker-apps bump dispatched, from release.yml on the default branch.
-  #
-  # NOTE: conditional, so it must never be added to required_status_checks --
-  # a required check that skips blocks the merge.
+  # NOTE: conditional, so it must never be added to required_status_checks -- a required check that skips blocks
+  # the merge. `CI result` covers it.
   build:
     name: Build and scan image
     needs: changes
@@ -145,9 +140,8 @@ jobs:
 
   bump-version:
     name: Bump version
-    # Matches the GitLab rule. The dev- prefix comes from the shared renovate
-    # python preset and is load-bearing: it is what decides whether an update
-    # bumps VERSION, writes a changelog fragment, and therefore cuts a release.
+    # The dev- prefix comes from the shared python preset and is load-bearing: it is what decides whether an
+    # update bumps VERSION, writes a changelog fragment, and therefore cuts a release.
     if: startsWith(github.head_ref, 'renovate/dev-')
     permissions:
       contents: write
@@ -158,62 +152,33 @@ jobs:
       app_client_id: ${{ secrets.CI_APP_CLIENT_ID }}
       app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
 
-  # Catches a `uses:` whose inputs or secrets no longer match the pinned callee.
-  # That mismatch fails the calling workflow at STARTUP -- no job is created, no
-  # check reports, and no `workflow_run` event fires -- so neither this checks
-  # list nor notify-failure.yml can see it. It is how one upstream secret rename
-  # left `Release` dead in nine repos for five days in September 2026.
-  contracts:
-    name: Workflow contracts
-    needs: metadata
-    if: needs.metadata.outputs.only != 'true'
-    uses: tnoff/github-workflows/.github/workflows/check-workflow-contracts.yml@adea087c43d56fd13d5b1abf2d5f2ba3e695784d  # check-workflow-contracts-v1.0.0
-
   result:
     name: CI result
     # The stable name for the branch ruleset to require.
     #
-    # Requiring the individual jobs by name does not gate anything: GitHub
-    # scores a `skipped` required check as SUCCESS, and every shared workflow
-    # here carries an `allow_fork_prs` gate that can skip its only job.
+    # Requiring the individual jobs by name does not gate anything: GitHub scores a `skipped` required check as
+    # SUCCESS.
     #
-    # Tox is the sharp case: its matrix legs come from `tox -l` at runtime,
-    # so naming `tox (3.13)` couples this ruleset to a file in another repo,
-    # and a required check that never reports blocks merging with no failing
-    # job to point at.
-    #
-    # The image build is conditional on `changes`, so it is `skipped` on a
-    # PR that touches no image input -- correct, and why skipped passes below.
-    # It is also why the build legs must never be required by name: they
-    # would pass vacuously.
-    #
-    # This job always runs and its name never changes, so the ruleset requires
-    # exactly one context and the jobs underneath stay free to change.
+    # This job always runs and its name never changes, so the ruleset requires exactly one context and the
+    # jobs underneath stay free to change.
     if: always()
-    needs: [secrets, tox, changes, build, contracts, metadata]
+    needs: [changes, checks, test, build]
     runs-on: ubuntu-26.04
-    permissions:
-      contents: read
     steps:
       - name: Summarise
         run: |
-          echo "secrets:   ${{ needs.secrets.result }}"
-          echo "metadata:  ${{ needs.metadata.result }}"
-          echo "tox:       ${{ needs.tox.result }}"
-          echo "changes:   ${{ needs.changes.result }}"
-          echo "build:     ${{ needs.build.result }}"
-          echo "contracts: ${{ needs.contracts.result }}"
+          echo "changes:    ${{ needs.changes.result }}"
+          echo "checks:     ${{ needs.checks.result }}"
+          echo "test:       ${{ needs.test.result }}"
+          echo "build:      ${{ needs.build.result }}"
 
       - name: Fail if any job failed
-        # `skipped` is deliberately allowed: with allow_fork_prs false a fork
-        # PR skips the cascade, which is the intended outcome, not a failure.
+        # `skipped` is deliberately allowed: a PR that touches no source skips the tests and the image build, which is the intended outcome.
         if: >-
-          needs.secrets.result == 'failure' || needs.secrets.result == 'cancelled' ||
-          needs.tox.result == 'failure' || needs.tox.result == 'cancelled' ||
           needs.changes.result == 'failure' || needs.changes.result == 'cancelled' ||
-          needs.build.result == 'failure' || needs.build.result == 'cancelled' ||
-          needs.contracts.result == 'failure' || needs.contracts.result == 'cancelled' ||
-          needs.metadata.result == 'failure' || needs.metadata.result == 'cancelled'
+          needs.checks.result == 'failure' || needs.checks.result == 'cancelled' ||
+          needs.test.result == 'failure' || needs.test.result == 'cancelled' ||
+          needs.build.result == 'failure' || needs.build.result == 'cancelled'
         run: |
           echo "::error::One or more CI jobs did not pass."
           exit 1
