@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.26.2] - 2026-12-18
+
+### Changed
+
+- Renamed the three run spans so they are no longer one character away from the per-item spans: `hathor.podcast_sync`, `hathor.episode_sync` and `hathor.episode_download` are now `hathor.cli.podcast.sync`, `hathor.cli.episode.sync` and `hathor.cli.episode.download`. `hathor.cleanup`, the span around deleting episode files beyond a podcast's maximum, is now `hathor.episode.cleanup`. The step spans lose their underscores too: `hathor.broadcast_update`, `hathor.archive_download`, `hathor.tag_update` and `hathor.storage_put` are now `hathor.broadcast.update`, `hathor.archive.download`, `hathor.tag.update` and `hathor.storage.put`. `hathor.podcast.sync` and `hathor.episode.download` keep their names. Anything that queries Tempo or the span metrics by the old run span names needs the new ones; the hathor dashboard and the Hathor Telemetry Missing alert in docker-apps match both.
+
 ## [2.26.1] - 2026-12-18
 
 ### Changed
