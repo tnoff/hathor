@@ -5,6 +5,7 @@ nav:
   - Home: README.md
   - Development: DEVELOPMENT.md
   - Agents/Conventions: AGENTS.md
+  - Telemetry: TELEMETRY.md
   - Contributing: CONTRIBUTING.md
 
 plugins:
