@@ -20,6 +20,7 @@ from hathor.database.tables import Podcast
 from hathor.dbstore import DATABASE_KEY, DIGEST_KEY, DatabaseMismatch, Lease, LeaseHeld, LeaseLost, MICROTIME
 from hathor.exc import HathorException
 from hathor.storage import S3Storage
+from tests.utils import exported
 
 PREFIX = 'lib'
 OBJECT = f'{PREFIX}/{DATABASE_KEY}'
@@ -651,3 +652,45 @@ def test_accept_says_when_there_is_nothing_to_accept(world, tmp_path, monkeypatc
     assert result.exit_code != 0
     assert 'Could not download' in str(result.exception)
     assert kube.holder() is None
+
+
+def test_opening_and_closing_the_database_get_spans(world, exporters):
+    options, _bucket, _kube = world
+    spans, _ = exporters
+    client = HathorClient(**options)
+    client.db_session.add(Podcast(name='Beta', archive_type='rss', broadcast_id='beta'))
+    client.db_session.commit()
+    client.close()
+    HathorClient(**options).close()
+    done = exported(spans, 'hathor.database.', 'hathor.lease.')
+    assert [(span.name, dict(span.attributes).get('uploaded'), dict(span.attributes).get('waited')) for span in done] == [
+        ('hathor.lease.acquire', None, False), ('hathor.database.open', None, None), ('hathor.database.close', True, None),
+        ('hathor.lease.acquire', None, False), ('hathor.database.open', None, None), ('hathor.database.close', False, None)]
+    assert dict(done[1].attributes)['writer'] is True and dict(done[1].attributes)['bytes'] > 0
+
+
+def test_a_reader_database_span_says_it_is_not_a_writer(world, exporters):
+    options, _bucket, _kube = world
+    spans, _ = exporters
+    with HathorClient(**options, read_only=True):
+        pass
+    assert [dict(span.attributes)['writer'] for span in exported(spans, 'hathor.database.')] == [False, False]
+
+
+def test_a_lease_wait_and_a_refusal_are_on_the_span(world, exporters):
+    options, _bucket, _kube = world
+    spans, _ = exporters
+    writer = HathorClient(**options)
+    with pytest.raises(LeaseHeld):
+        HathorClient(**options)
+    refused = exported(spans, 'hathor.lease.acquire')[-1]
+    assert dict(refused.attributes)['waited'] is False
+    assert refused.status.status_code.name == 'ERROR'
+    options['database_in_bucket']['wait_seconds'] = 60
+    dbstore.sleep = lambda _seconds: writer.close()
+    try:
+        HathorClient(**options).close()
+    finally:
+        dbstore.sleep = lambda _seconds: None
+    waited = exported(spans, 'hathor.lease.acquire')[-1]
+    assert dict(waited.attributes)['waited'] is True

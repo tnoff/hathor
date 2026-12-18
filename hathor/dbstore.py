@@ -33,6 +33,7 @@ from s3_client import ObjectStorageException, PreconditionFailed, get_file, head
 
 from hathor.exc import HathorException
 from hathor.storage import OUTPUT_DIRECTORY, S3Storage
+from hathor.telemetry import TRACER
 
 DATABASE_KEY = f'{OUTPUT_DIRECTORY}/hathor.db'
 DIGEST_KEY = f'{OUTPUT_DIRECTORY}/hathor.db.digest.json'
@@ -175,17 +176,22 @@ class Lease:  # pylint: disable=too-many-instance-attributes
         Take the Lease, waiting up to wait_seconds for a holder to release it or let it expire, and start
         renewing it. Raises LeaseHeld when it is still held after that
         '''
-        deadline = monotonic() + self.wait_seconds
-        while True:
-            try:
-                self._try_acquire()
-                break
-            except LeaseHeld as e:
-                if monotonic() >= deadline:
-                    raise
-                if self.logger:
-                    self.logger.info(f'{e}; waiting')
-                sleep(min(5, max(deadline - monotonic(), 0)))
+        with TRACER.start_as_current_span('hathor.lease.acquire', attributes={'lease': self.name}) as span:
+            deadline = monotonic() + self.wait_seconds
+            waited = False
+            while True:
+                try:
+                    self._try_acquire()
+                    break
+                except LeaseHeld as e:
+                    if monotonic() >= deadline:
+                        span.set_attribute('waited', waited)
+                        raise
+                    waited = True
+                    if self.logger:
+                        self.logger.info(f'{e}; waiting')
+                    sleep(min(5, max(deadline - monotonic(), 0)))
+            span.set_attribute('waited', waited)
         self.lost = False
         self._last_renewed = monotonic()
         self._stop.clear()
@@ -353,6 +359,12 @@ class BucketDatabase:
         '''
         Take the Lease if this is a writer, download the database, and say how to connect to it
         '''
+        with TRACER.start_as_current_span('hathor.database.open', attributes={'writer': self.lease is not None}) as span:
+            url = self._load()
+            span.set_attribute('bytes', self.path.stat().st_size)
+            return url
+
+    def _load(self) -> str:
         if self.lease:
             self.lease.acquire()
         try:
@@ -415,6 +427,11 @@ class BucketDatabase:
         if not self._open:
             return
         self._open = False
+        with TRACER.start_as_current_span('hathor.database.close', attributes={'writer': self.lease is not None}) as span:
+            span.set_attribute('uploaded', self._upload())
+
+    def _upload(self) -> bool:
+        uploaded = False
         try:
             if self.lease:
                 self.lease.check()
@@ -432,9 +449,11 @@ class BucketDatabase:
                                               f'so its changes were not uploaded: {e}') from e
                     self.logger.info(f'Uploaded the database to s3://{self.storage.bucket}/{self._object()}')
                     self._record(digest)
+                    uploaded = True
         finally:
             if self.lease:
                 self.lease.release()
+        return uploaded
 
 
 def import_database(storage: S3Storage, lease: Lease, source: Path, replace: bool = False):

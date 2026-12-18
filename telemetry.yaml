@@ -8,6 +8,12 @@ ignore:
   spans:
   - hathor.stuck
 logs:
+  Hathor:
+    fields: {}
+    levels:
+    - ERROR
+    - INFO
+    - WARNING
   hathor:
     fields: {}
     levels:
@@ -21,10 +27,20 @@ spans:
         values:
         - rss
         - youtube
+      bytes:
+        unbounded: size of one downloaded file; span attribute only, never a metric
+          label
       episode_id: &id002
         unbounded: one per row in the database; span attribute only, never a metric
           label
-    description: Fetch one episode's media from its archive backend
+      outcome:
+        values:
+        - error
+        - no_space
+        - not_ready
+        - ok
+    description: Fetch one episode's media from its archive backend; outcome says
+      how it ended (ok, not_ready, no_space or error)
     kind: internal
   hathor.broadcast.update:
     attributes:
@@ -45,6 +61,21 @@ spans:
     description: List a podcast's episodes from its archive (RSS or YouTube) and store
       the new ones
     kind: internal
+  hathor.cli.episode.delete:
+    attributes:
+      delete_files:
+        values:
+        - 'False'
+        - 'True'
+      episodes_deleted:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+      episodes_requested:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+    description: 'One episode delete run: the records and, unless told not to, their
+      files'
+    kind: internal
   hathor.cli.episode.download:
     attributes:
       episodes_downloaded:
@@ -58,6 +89,21 @@ spans:
           label
     description: One download run over the requested episodes
     kind: internal
+  hathor.cli.episode.index:
+    attributes:
+      dry_run:
+        values:
+        - 'False'
+        - 'True'
+      episodes:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+      podcasts:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+    description: Build and write the episode index and, when configured, the RSS feeds
+      and OPML
+    kind: internal
   hathor.cli.episode.sync:
     attributes:
       failures: *id001
@@ -66,6 +112,36 @@ spans:
           label
     description: 'One whole episode sync run: list new episodes for every selected
       podcast'
+    kind: internal
+  hathor.cli.podcast.delete:
+    attributes:
+      delete_files:
+        values:
+        - 'False'
+        - 'True'
+      podcasts_deleted:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+      podcasts_requested:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+    description: 'One podcast delete run: its episodes, filters and record and, unless
+      told not to, its files'
+    kind: internal
+  hathor.cli.podcast.relocate:
+    attributes:
+      files_moved:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+      move_files:
+        values:
+        - 'False'
+        - 'True'
+      podcast_id:
+        unbounded: one per row in the database; span attribute only, never a metric
+          label
+    description: Change a podcast's file location, moving its episode files to the
+      new directory
     kind: internal
   hathor.cli.podcast.sync:
     attributes:
@@ -79,6 +155,50 @@ spans:
         - 'False'
         - 'True'
     description: 'One full podcast sync: sync web episodes and/or download episodes'
+    kind: internal
+  hathor.cli.storage.orphans:
+    attributes:
+      delete:
+        values:
+        - 'False'
+        - 'True'
+      deleted:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+      min_age_hours:
+        unbounded: set by the operator on the command line
+      orphans:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+      too_new:
+        unbounded: a count of rows or files in one run; span attribute only, never
+          a metric label
+    description: Look for files in the bucket that no episode or image refers to,
+      and delete them when asked
+    kind: internal
+  hathor.database.close:
+    attributes:
+      uploaded:
+        values:
+        - 'False'
+        - 'True'
+      writer:
+        values:
+        - 'False'
+        - 'True'
+    description: Upload the database to the bucket if a writer changed it, then release
+      the lease
+    kind: internal
+  hathor.database.open:
+    attributes:
+      bytes:
+        unbounded: size of the database; span attribute only, never a metric label
+      writer:
+        values:
+        - 'False'
+        - 'True'
+    description: Take the lease if a writer, then download and verify the database
+      from the bucket
     kind: internal
   hathor.episode.cleanup:
     attributes:
@@ -106,6 +226,28 @@ spans:
         - download
         - episode sync
     description: Download, tag and store one episode
+    kind: internal
+  hathor.feed.fetch:
+    attributes:
+      attempts:
+        values:
+        - '1'
+        - '2'
+        - '3'
+    description: Fetch and parse one RSS feed, including retries; the HTTP calls are
+      child spans
+    kind: client
+  hathor.lease.acquire:
+    attributes:
+      lease:
+        bounded_by: the configured lease name
+        max_values: 3
+      waited:
+        values:
+        - 'False'
+        - 'True'
+    description: Take the database lease, waiting for the holder to release it; waited
+      says whether it had to
     kind: internal
   hathor.podcast.sync:
     attributes:

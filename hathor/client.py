@@ -540,36 +540,41 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         Returns: null
         '''
-        pod = self.db_session.get(Podcast, podcast_id)
-        if not pod:
-            self._fail(f'Podcast not found for ID: {podcast_id}')
-        old_directory = pod.file_location
-        new_directory = self.storage.key_from_path(Path(file_location))
+        with TRACER.start_as_current_span('hathor.cli.podcast.relocate', attributes={
+            'podcast_id': podcast_id, 'move_files': move_files}) as span:
+            pod = self.db_session.get(Podcast, podcast_id)
+            if not pod:
+                self._fail(f'Podcast not found for ID: {podcast_id}')
+            old_directory = pod.file_location
+            moved = 0
+            new_directory = self.storage.key_from_path(Path(file_location))
 
-        # The file location is committed only after the files have been moved. If a move
-        # raises, the podcast still points at the directory the remaining files are in,
-        # so the command can be run again once the cause is fixed.
-        if move_files:
-            self.logger.info(f'Moving files from old dir: {old_directory} to new dir: {new_directory}')
-            self.storage.ensure_directory(new_directory)
+            # The file location is committed only after the files have been moved. If a move
+            # raises, the podcast still points at the directory the remaining files are in,
+            # so the command can be run again once the cause is fixed.
+            if move_files:
+                self.logger.info(f'Moving files from old dir: {old_directory} to new dir: {new_directory}')
+                self.storage.ensure_directory(new_directory)
 
-            episodes = self.db_session.query(PodcastEpisode).filter(PodcastEpisode.podcast_id == podcast_id)
-            episodes = episodes.filter(PodcastEpisode.file_path != None)
-            for episode in episodes:
-                new_key = self.storage.join(new_directory, PurePosixPath(episode.file_path).name)
-                self.storage.move(episode.file_path, new_key)
-                episode.file_path = new_key
-                self.logger.info(f'Updating episode {episode.id} to path {new_key} in db')
-                self.db_session.commit()
-            # delete_tree is recursive, so removing the old dir when it is the new one
-            # would delete the files that were just moved into it
-            if self.storage.canonical(old_directory) != self.storage.canonical(new_directory):
-                self.storage.delete_tree(old_directory)
+                episodes = self.db_session.query(PodcastEpisode).filter(PodcastEpisode.podcast_id == podcast_id)
+                episodes = episodes.filter(PodcastEpisode.file_path != None)
+                for episode in episodes:
+                    new_key = self.storage.join(new_directory, PurePosixPath(episode.file_path).name)
+                    self.storage.move(episode.file_path, new_key)
+                    moved += 1
+                    episode.file_path = new_key
+                    self.logger.info(f'Updating episode {episode.id} to path {new_key} in db')
+                    self.db_session.commit()
+                # delete_tree is recursive, so removing the old dir when it is the new one
+                # would delete the files that were just moved into it
+                if self.storage.canonical(old_directory) != self.storage.canonical(new_directory):
+                    self.storage.delete_tree(old_directory)
 
-        pod.file_location = new_directory
-        self.db_session.commit()
-        self.logger.info(f'Updated podcast id: {podcast_id} file location to {new_directory}')
-        return pod.as_dict(self.datetime_output_format)
+            pod.file_location = new_directory
+            self.db_session.commit()
+            self.logger.info(f'Updated podcast id: {podcast_id} file location to {new_directory}')
+            span.set_attribute('files_moved', moved)
+            return pod.as_dict(self.datetime_output_format)
 
     @run_plugins
     def podcast_delete(self, podcast_input: list[int], delete_files: bool = True) -> list[int]:
@@ -580,8 +585,12 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         Returns: List of integers IDs of podcasts deleted
         '''
-        query = self._database_select(Podcast, podcast_input)
-        return self.__podcast_delete_input(query, delete_files)
+        with TRACER.start_as_current_span('hathor.cli.podcast.delete', attributes={
+            'podcasts_requested': len(podcast_input), 'delete_files': delete_files}) as span:
+            query = self._database_select(Podcast, podcast_input)
+            deleted = self.__podcast_delete_input(query, delete_files)
+            span.set_attribute('podcasts_deleted', len(deleted))
+            return deleted
 
     @run_plugins
     def __podcast_delete_input(self, podcast_input: list[int], delete_files: bool) -> list[int]:
@@ -900,8 +909,12 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         Returns: List of integer IDs of episodes deleted
         '''
-        query = self._database_select(PodcastEpisode, episode_input)
-        return self.__episode_delete_input(query, delete_files=delete_files)
+        with TRACER.start_as_current_span('hathor.cli.episode.delete', attributes={
+            'episodes_requested': len(episode_input), 'delete_files': delete_files}) as span:
+            query = self._database_select(PodcastEpisode, episode_input)
+            deleted = self.__episode_delete_input(query, delete_files=delete_files)
+            span.set_attribute('episodes_deleted', len(deleted))
+            return deleted
 
     @run_plugins
     def __episode_delete_input(self, query_input: list[int], delete_files: bool = True) -> list[int]:
@@ -990,9 +1003,21 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         try:
             with TRACER.start_as_current_span('hathor.archive.download',
-                                              attributes={'episode_id': episode.id, 'archive_type': podcast.archive_type}):
-                output_path, download_size = manager.episode_download(episode.download_url,
-                                                                      episode_path_prefix)
+                                              attributes={'episode_id': episode.id, 'archive_type': podcast.archive_type}) as span:
+                try:
+                    output_path, download_size = manager.episode_download(episode.download_url,
+                                                                          episode_path_prefix)
+                except InsufficientSpace:
+                    span.set_attribute('outcome', 'no_space')
+                    raise
+                except EpisodeNotReady:
+                    span.set_attribute('outcome', 'not_ready')
+                    raise
+                except Exception:
+                    span.set_attribute('outcome', 'error')
+                    raise
+                span.set_attribute('outcome', 'ok')
+                span.set_attribute('bytes', download_size or 0)
         except InsufficientSpace as error:
             # Warning, not debug like a broadcast that is merely not ready: it is retried on every
             # sync, and nothing else says the disk is why the episode never arrives
@@ -1183,73 +1208,77 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         Returns: the index if dry_run, otherwise a dict summarizing what was written
         '''
-        if self.podcast_directory is None:
-            self._fail('No podcast_directory set in config, cannot index episodes')
-        if self.outputs.index_location is None and not dry_run:
-            self._fail('No index_file set in config, cannot write the episode index')
-        query = self.db_session.query(PodcastEpisode, Podcast).\
-            join(Podcast, PodcastEpisode.podcast_id == Podcast.id).\
-            filter(PodcastEpisode.file_path != None).\
-            order_by(Podcast.name, desc(PodcastEpisode.date))
-        rows = [(episode, podcast, self.storage.public_key(episode.file_path)) for episode, podcast in query]
-        # One call for all of them: against a bucket that is a listing rather than a request per episode
-        sizes = self.storage.existing([key for _, _, key in rows if key is not None])
-        podcasts = {}
-        feed_podcasts = {}
-        feed_episodes = {}
-        episode_count = 0
-        for episode, podcast, relative_path in rows:
-            if relative_path is None:
-                self.logger.warning(f'Episode {episode.id} file is outside the podcast directory, not indexing: {episode.file_path}')
-                continue
-            if relative_path not in sizes:
-                self.logger.warning(f'Episode {episode.id} file missing on disk, not indexing: {episode.file_path}')
-                continue
-            date = episode.date.strftime('%Y-%m-%d') if episode.date else None
-            size = sizes[relative_path]
-            content_type = utils.guess_content_type(PurePosixPath(relative_path).name)
-            podcasts.setdefault(podcast.id, {'id': podcast.id, 'name': podcast.name, 'episodes': []})['episodes'].append({
-                'id': episode.id,
-                'title': episode.title,
-                'date': date,
-                'size': size,
-                'content_type': content_type,
-                'filename': utils.display_filename(podcast.name, date, episode.title, PurePosixPath(relative_path).suffix),
-                'path': relative_path,
-            })
-            feed_podcasts[podcast.id] = {'id': podcast.id, 'name': podcast.name, 'artist_name': podcast.artist_name,
-                                         'image_source': self._image_key(podcast.image)}
-            feed_episodes.setdefault(podcast.id, []).append({
-                'id': episode.id, 'title': episode.title, 'date': episode.date, 'description': episode.description,
-                'path': relative_path, 'size': size, 'content_type': content_type,
-            })
-            episode_count += 1
-        now = datetime.now(timezone.utc).replace(microsecond=0)
-        index = {
-            'generated_at': now.isoformat(),
-            'podcasts': list(podcasts.values()),
-        }
-        filenames, image_files = {}, {}
-        if self.write_feeds:
-            filenames = self._feed_filenames(feed_podcasts)
-            image_files = self._feed_images(feed_podcasts, filenames)
-            for podcast_id, entry in podcasts.items():
-                entry['feed'] = f'feeds/{filenames[podcast_id]}'
-                if podcast_id in image_files:
-                    entry['image'] = f'feeds/{image_files[podcast_id][1]}'
-            index['opml'] = f'feeds/{feeds.OPML_FILENAME}'
-        if dry_run:
-            return index
-        self.outputs.write_index(json.dumps(index, indent=2).encode('utf-8'))
-        self.logger.info(f'Wrote index of {episode_count} episodes to {self.outputs.index_location}')
-        summary = {
-            'index_file': self.outputs.index_location,
-            'podcasts': len(podcasts),
-            'episodes': episode_count,
-        }
-        if self.write_feeds:
-            summary['feeds'] = self._write_feeds(feed_podcasts, feed_episodes, filenames, image_files, now)
-        return summary
+        with TRACER.start_as_current_span('hathor.cli.episode.index', attributes={
+            'dry_run': dry_run}) as span:
+            if self.podcast_directory is None:
+                self._fail('No podcast_directory set in config, cannot index episodes')
+            if self.outputs.index_location is None and not dry_run:
+                self._fail('No index_file set in config, cannot write the episode index')
+            query = self.db_session.query(PodcastEpisode, Podcast).\
+                join(Podcast, PodcastEpisode.podcast_id == Podcast.id).\
+                filter(PodcastEpisode.file_path != None).\
+                order_by(Podcast.name, desc(PodcastEpisode.date))
+            rows = [(episode, podcast, self.storage.public_key(episode.file_path)) for episode, podcast in query]
+            # One call for all of them: against a bucket that is a listing rather than a request per episode
+            sizes = self.storage.existing([key for _, _, key in rows if key is not None])
+            podcasts = {}
+            feed_podcasts = {}
+            feed_episodes = {}
+            episode_count = 0
+            for episode, podcast, relative_path in rows:
+                if relative_path is None:
+                    self.logger.warning(f'Episode {episode.id} file is outside the podcast directory, not indexing: {episode.file_path}')
+                    continue
+                if relative_path not in sizes:
+                    self.logger.warning(f'Episode {episode.id} file missing on disk, not indexing: {episode.file_path}')
+                    continue
+                date = episode.date.strftime('%Y-%m-%d') if episode.date else None
+                size = sizes[relative_path]
+                content_type = utils.guess_content_type(PurePosixPath(relative_path).name)
+                podcasts.setdefault(podcast.id, {'id': podcast.id, 'name': podcast.name, 'episodes': []})['episodes'].append({
+                    'id': episode.id,
+                    'title': episode.title,
+                    'date': date,
+                    'size': size,
+                    'content_type': content_type,
+                    'filename': utils.display_filename(podcast.name, date, episode.title, PurePosixPath(relative_path).suffix),
+                    'path': relative_path,
+                })
+                feed_podcasts[podcast.id] = {'id': podcast.id, 'name': podcast.name, 'artist_name': podcast.artist_name,
+                                             'image_source': self._image_key(podcast.image)}
+                feed_episodes.setdefault(podcast.id, []).append({
+                    'id': episode.id, 'title': episode.title, 'date': episode.date, 'description': episode.description,
+                    'path': relative_path, 'size': size, 'content_type': content_type,
+                })
+                episode_count += 1
+            now = datetime.now(timezone.utc).replace(microsecond=0)
+            index = {
+                'generated_at': now.isoformat(),
+                'podcasts': list(podcasts.values()),
+            }
+            filenames, image_files = {}, {}
+            if self.write_feeds:
+                filenames = self._feed_filenames(feed_podcasts)
+                image_files = self._feed_images(feed_podcasts, filenames)
+                for podcast_id, entry in podcasts.items():
+                    entry['feed'] = f'feeds/{filenames[podcast_id]}'
+                    if podcast_id in image_files:
+                        entry['image'] = f'feeds/{image_files[podcast_id][1]}'
+                index['opml'] = f'feeds/{feeds.OPML_FILENAME}'
+            span.set_attribute('episodes', episode_count)
+            if dry_run:
+                return index
+            self.outputs.write_index(json.dumps(index, indent=2).encode('utf-8'))
+            self.logger.info(f'Wrote index of {episode_count} episodes to {self.outputs.index_location}')
+            span.set_attribute('podcasts', len(podcasts))
+            summary = {
+                'index_file': self.outputs.index_location,
+                'podcasts': len(podcasts),
+                'episodes': episode_count,
+            }
+            if self.write_feeds:
+                summary['feeds'] = self._write_feeds(feed_podcasts, feed_episodes, filenames, image_files, now)
+            return summary
 
     @run_plugins
     def storage_orphans(self, delete: bool = False, min_age_hours: float = 24) -> dict:
@@ -1269,32 +1298,37 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
 
         Returns: dict with the orphans (key, size, modified), how many files were too new to judge, and how many were deleted
         '''
-        if not self.storage.holds_outputs:
-            self._fail('Orphans are only looked for in a bucket (object_storage): a local library may hold files that are not hathor\'s')
-        referenced = {self.storage.public_key(file_path) for file_path, in
-                      self.db_session.query(PodcastEpisode.file_path).filter(PodcastEpisode.file_path != None)}
-        referenced |= {self.storage.public_key(image) for image, in
-                       self.db_session.query(Podcast.image).filter(Podcast.image != None)}
-        referenced.discard(None)
-        if delete and not referenced:
-            self._fail('The database refers to no file, so every file in the bucket would count as an orphan. Not deleting')
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=min_age_hours)
-        orphans, too_new = [], 0
-        for key, modified in self.storage.list_files('').items():
-            if key in referenced or key.startswith(f'{OUTPUT_DIRECTORY}/'):
-                continue
-            if modified > cutoff:
-                too_new += 1
-                continue
-            orphans.append({'key': key, 'size': self.storage.size(key), 'modified': modified.isoformat()})
-        deleted = 0
-        if delete:
-            for orphan in orphans:
-                self.storage.delete(orphan['key'])
-                self.logger.info(f'Removed orphan {orphan["key"]}')
-                deleted += 1
-        self.logger.info(f'Found {len(orphans)} orphans, {too_new} too new to judge, removed {deleted}')
-        return {'orphans': orphans, 'too_new': too_new, 'deleted': deleted}
+        with TRACER.start_as_current_span('hathor.cli.storage.orphans', attributes={
+            'delete': delete, 'min_age_hours': min_age_hours}) as span:
+            if not self.storage.holds_outputs:
+                self._fail('Orphans are only looked for in a bucket (object_storage): a local library may hold files that are not hathor\'s')
+            referenced = {self.storage.public_key(file_path) for file_path, in
+                          self.db_session.query(PodcastEpisode.file_path).filter(PodcastEpisode.file_path != None)}
+            referenced |= {self.storage.public_key(image) for image, in
+                           self.db_session.query(Podcast.image).filter(Podcast.image != None)}
+            referenced.discard(None)
+            if delete and not referenced:
+                self._fail('The database refers to no file, so every file in the bucket would count as an orphan. Not deleting')
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=min_age_hours)
+            orphans, too_new = [], 0
+            for key, modified in self.storage.list_files('').items():
+                if key in referenced or key.startswith(f'{OUTPUT_DIRECTORY}/'):
+                    continue
+                if modified > cutoff:
+                    too_new += 1
+                    continue
+                orphans.append({'key': key, 'size': self.storage.size(key), 'modified': modified.isoformat()})
+            deleted = 0
+            if delete:
+                for orphan in orphans:
+                    self.storage.delete(orphan['key'])
+                    self.logger.info(f'Removed orphan {orphan["key"]}')
+                    deleted += 1
+            self.logger.info(f'Found {len(orphans)} orphans, {too_new} too new to judge, removed {deleted}')
+            span.set_attribute('orphans', len(orphans))
+            span.set_attribute('too_new', too_new)
+            span.set_attribute('deleted', deleted)
+            return {'orphans': orphans, 'too_new': too_new, 'deleted': deleted}
 
     @staticmethod
     def _feed_filenames(feed_podcasts: dict) -> dict[int, str]:

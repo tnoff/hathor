@@ -12,18 +12,16 @@ import time
 from uuid import uuid4
 
 from click.testing import CliRunner
-from opentelemetry import logs as otel_logs, trace
+from opentelemetry import trace
 from opentelemetry.logs import get_logger_provider
 from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.logs import LoggerProvider
-from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_ENDPOINT,
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
-    OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
     OTEL_EXPORTER_OTLP_TIMEOUT,
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
     OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
@@ -44,36 +42,14 @@ from hathor import telemetry
 from hathor.cli import cli
 from hathor.client import HathorClient
 from hathor.database.tables import PodcastEpisode
-from hathor.exc import SyncFailure
+from hathor.exc import EpisodeNotReady, HathorException, InsufficientSpace, SyncFailure
 from hathor.podcast.archive import RSSManager
-from tests.utils import fake_download, temp_audio_file
+from tests.utils import fake_download, reset_otel, temp_audio_file
 
 KEY_URL = 'https://www.patreon.com/rss/someshow?auth=SECRETKEY&show=123'
-OTEL_VARIABLES = (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
-                  OTEL_SDK_DISABLED, OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER, OTEL_SERVICE_NAME,
-                  OTEL_RESOURCE_ATTRIBUTES, OTEL_EXPORTER_OTLP_TIMEOUT, OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
-                  OTEL_EXPORTER_OTLP_TRACES_TIMEOUT)
-
 def episode(n):
     return {'download_link': f'https://cdn.example/ep{n}.mp3?token-hash=SECRETSIG&e=1', 'title': f'Episode {n}',
             'date': datetime(2026, 10, n), 'description': f'about {n}'}
-
-def reset_otel():
-    '''
-    Put OpenTelemetry back as if nothing had set it up. The API lets a provider be set once per
-    process, which is right for hathor and wrong for a test suite
-    '''
-    for provider in (trace.get_tracer_provider(), get_logger_provider()):
-        if isinstance(provider, (TracerProvider, LoggerProvider)):
-            provider.shutdown()
-    for instrumentor in (RequestsInstrumentor(), SQLAlchemyInstrumentor()):
-        if instrumentor.is_instrumented_by_opentelemetry:
-            instrumentor.uninstrument()
-    trace._TRACER_PROVIDER = None #pylint:disable=protected-access
-    trace._TRACER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
-    otel_logs._internal._LOGGER_PROVIDER = None #pylint:disable=protected-access
-    otel_logs._internal._LOGGER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
-    telemetry.TRACER._real_tracer = None #pylint:disable=protected-access
 
 def flush():
     '''What the SDK does as the process exits'''
@@ -84,23 +60,6 @@ def closed_port() -> int:
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
-
-@pytest.fixture(autouse=True, name='clean_environment')
-def clean_environment_fixture(monkeypatch):
-    for name in OTEL_VARIABLES:
-        monkeypatch.delenv(name, raising=False)
-    yield
-    reset_otel()
-
-@pytest.fixture(name='exporters')
-def exporters_fixture(monkeypatch):
-    '''Telemetry set up as it is when hathor loads with an endpoint set, the exports kept in memory instead of sent'''
-    spans, logs = InMemorySpanExporter(), InMemoryLogRecordExporter()
-    monkeypatch.setattr(telemetry, '_span_exporter', lambda: spans)
-    monkeypatch.setattr(telemetry, '_log_exporter', lambda: logs)
-    monkeypatch.setenv(OTEL_EXPORTER_OTLP_ENDPOINT, 'http://collector.invalid:4318')
-    telemetry.setup_otlp()
-    return spans, logs
 
 @pytest.fixture(name='logger')
 def logger_fixture():
@@ -238,6 +197,41 @@ def test_cleanup_gets_a_span(world, exporters):
     world.podcast_sync(sync_web_episodes=False)
     flush()
     assert 'hathor.episode.cleanup' in [s.name for s in spans.get_finished_spans()]
+
+def test_the_archive_download_span_says_how_it_ended(world, exporters, mocker):
+    spans, _ = exporters
+    world.podcast_sync(download_episodes=False)
+    with temp_audio_file() as source:
+        mocker.patch.object(RSSManager, 'episode_download', side_effect=fake_download(source, size=10))
+        world.episode_download([1])
+    mocker.patch.object(RSSManager, 'episode_download', side_effect=EpisodeNotReady('not yet'))
+    world.episode_download([2])
+    mocker.patch.object(RSSManager, 'episode_download', side_effect=InsufficientSpace('full'))
+    world.episode_download([2])
+    mocker.patch.object(RSSManager, 'episode_download', side_effect=HathorException('broken'))
+    with pytest.raises(HathorException):
+        world.episode_download([2])
+    flush()
+    exported = [dict(span.attributes) for span in spans.get_finished_spans() if span.name == 'hathor.archive.download']
+    assert [(attributes['outcome'], attributes.get('bytes')) for attributes in exported] == [
+        ('ok', 10), ('not_ready', None), ('no_space', None), ('error', None)]
+
+def test_file_moves_and_deletes_get_spans(world, exporters, tmp_path):
+    spans, _ = exporters
+    world.podcast_sync(download_episodes=False)
+    stored = world.db_session.get(PodcastEpisode, 1)
+    stored.file_path = str(tmp_path / 'Some Show' / '1.mp3')
+    world.db_session.commit()
+    (tmp_path / 'Some Show').mkdir()
+    (tmp_path / 'Some Show' / '1.mp3').write_bytes(b'x')
+    world.podcast_update_file_location(1, tmp_path / 'Moved')
+    world.episode_delete([2])
+    world.podcast_delete([1])
+    flush()
+    finished = {s.name: dict(s.attributes) for s in spans.get_finished_spans() if s.name.startswith('hathor.cli.')}
+    assert finished['hathor.cli.podcast.relocate'] == {'podcast_id': 1, 'move_files': True, 'files_moved': 1}
+    assert finished['hathor.cli.episode.delete'] == {'episodes_requested': 1, 'delete_files': True, 'episodes_deleted': 1}
+    assert finished['hathor.cli.podcast.delete'] == {'podcasts_requested': 1, 'delete_files': True, 'podcasts_deleted': 1}
 
 def test_a_failed_podcast_marks_its_spans_and_the_run_still_reports(world, exporters, mocker):
     spans, logs = exporters

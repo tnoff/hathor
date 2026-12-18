@@ -9,9 +9,54 @@ import string
 
 from hashlib import md5
 
+from opentelemetry import logs as otel_logs, trace
+from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER
+from opentelemetry.instrumentation.requests import RequestsInstrumentor
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.logs import get_logger_provider
+from opentelemetry.sdk.environment_variables import (
+    OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_TIMEOUT,
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT, OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
+    OTEL_RESOURCE_ATTRIBUTES, OTEL_SDK_DISABLED, OTEL_SERVICE_NAME)
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.trace import TracerProvider
 from s3_client import ObjectInfo, ObjectStorageException, PreconditionFailed, S3RequestError
 
+from hathor import telemetry
+
 FIXTURES_DIR = Path(__file__).parent / 'fixtures'
+
+OTEL_VARIABLES = (OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+                  OTEL_SDK_DISABLED, OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER, OTEL_SERVICE_NAME,
+                  OTEL_RESOURCE_ATTRIBUTES, OTEL_EXPORTER_OTLP_TIMEOUT, OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
+                  OTEL_EXPORTER_OTLP_TRACES_TIMEOUT)
+
+def exported(spans, *prefixes):
+    '''The exported spans, in order, whose name starts with one of the prefixes, once the SDK has flushed'''
+    trace.get_tracer_provider().force_flush()
+    return [span for span in spans.get_finished_spans() if span.name.startswith(prefixes)]
+
+def finished(spans):
+    '''The exported spans by name, once the SDK has flushed what it was holding'''
+    trace.get_tracer_provider().force_flush()
+    return {span.name: span for span in spans.get_finished_spans()}
+
+def reset_otel():
+    '''
+    Put OpenTelemetry back as if nothing had set it up. The API lets a provider be set once per
+    process, which is right for hathor and wrong for a test suite
+    '''
+    for provider in (trace.get_tracer_provider(), get_logger_provider()):
+        if isinstance(provider, (TracerProvider, LoggerProvider)):
+            provider.shutdown()
+    for instrumentor in (RequestsInstrumentor(), SQLAlchemyInstrumentor()):
+        if instrumentor.is_instrumented_by_opentelemetry:
+            instrumentor.uninstrument()
+    trace._TRACER_PROVIDER = None #pylint:disable=protected-access
+    trace._TRACER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
+    otel_logs._internal._LOGGER_PROVIDER = None #pylint:disable=protected-access
+    otel_logs._internal._LOGGER_PROVIDER_SET_ONCE._done = False #pylint:disable=protected-access
+    telemetry.TRACER._real_tracer = None #pylint:disable=protected-access
 
 def random_string(prefix: str = '', suffix: str = '', length: int = 10):
     chars = string.ascii_lowercase + string.digits
