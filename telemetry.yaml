@@ -25,6 +25,7 @@ spans:
         unbounded: one per row in the database; span attribute only, never a metric
           label
     description: Fetch one episode's media from its archive backend
+    kind: internal
   hathor.broadcast.update:
     attributes:
       archive_type:
@@ -43,6 +44,7 @@ spans:
           label
     description: List a podcast's episodes from its archive (RSS or YouTube) and store
       the new ones
+    kind: internal
   hathor.cli.episode.download:
     attributes:
       episodes_downloaded:
@@ -55,6 +57,7 @@ spans:
         unbounded: a count of rows in one run; span attribute only, never a metric
           label
     description: One download run over the requested episodes
+    kind: internal
   hathor.cli.episode.sync:
     attributes:
       failures: *id001
@@ -63,6 +66,7 @@ spans:
           label
     description: 'One whole episode sync run: list new episodes for every selected
       podcast'
+    kind: internal
   hathor.cli.podcast.sync:
     attributes:
       download_episodes:
@@ -75,12 +79,14 @@ spans:
         - 'False'
         - 'True'
     description: 'One full podcast sync: sync web episodes and/or download episodes'
+    kind: internal
   hathor.episode.cleanup:
     attributes:
       episodes:
         unbounded: a count of rows in one run; span attribute only, never a metric
           label
     description: Delete the files of episodes beyond a podcast's maximum
+    kind: internal
   hathor.episode.download:
     attributes:
       archive_type:
@@ -100,6 +106,7 @@ spans:
         - download
         - episode sync
     description: Download, tag and store one episode
+    kind: internal
   hathor.podcast.sync:
     attributes:
       archive_type:
@@ -114,11 +121,14 @@ spans:
         - download
         - episode sync
     description: One podcast within an episode sync run
+    kind: internal
   hathor.storage.put:
     attributes:
       episode_id: *id002
     description: Store one downloaded file in the storage backend (local disk or bucket)
+    kind: internal
   hathor.tag.update:
     attributes:
       episode_id: *id002
     description: Write the audio tags of one downloaded file
+    kind: internal
