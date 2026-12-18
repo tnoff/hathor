@@ -15,7 +15,7 @@ logs:
     - INFO
 metrics: {}
 spans:
-  hathor.archive_download:
+  hathor.archive.download:
     attributes:
       archive_type:
         values:
@@ -25,7 +25,7 @@ spans:
         unbounded: one per row in the database; span attribute only, never a metric
           label
     description: Fetch one episode's media from its archive backend
-  hathor.broadcast_update:
+  hathor.broadcast.update:
     attributes:
       archive_type:
         values:
@@ -114,11 +114,11 @@ spans:
         - download
         - episode sync
     description: One podcast within an episode sync run
-  hathor.storage_put:
+  hathor.storage.put:
     attributes:
       episode_id: *id002
     description: Store one downloaded file in the storage backend (local disk or bucket)
-  hathor.tag_update:
+  hathor.tag.update:
     attributes:
       episode_id: *id002
     description: Write the audio tags of one downloaded file

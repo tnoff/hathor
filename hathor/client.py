@@ -768,7 +768,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         else:
             max_results = max_episode_sync
 
-        with TRACER.start_as_current_span('hathor.broadcast_update', attributes={
+        with TRACER.start_as_current_span('hathor.broadcast.update', attributes={
                 'podcast_id': podcast.id, 'archive_type': podcast.archive_type, 'backfill': backfill}) as listing:
             current_episodes = manager.broadcast_update(podcast.broadcast_id,
                                                         max_results=max_results,
@@ -989,7 +989,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         episode_path_prefix = self._staging_directory(podcast) / f'{datetime.strftime(episode.date, self.datetime_output_format)}.{utils.normalize_name(episode.title)}'
 
         try:
-            with TRACER.start_as_current_span('hathor.archive_download',
+            with TRACER.start_as_current_span('hathor.archive.download',
                                               attributes={'episode_id': episode.id, 'archive_type': podcast.archive_type}):
                 output_path, download_size = manager.episode_download(episode.download_url,
                                                                       episode_path_prefix)
@@ -1018,14 +1018,14 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             'date' : episode.date.strftime(self.datetime_output_format),
         }
         try:
-            with TRACER.start_as_current_span('hathor.tag_update', attributes={'episode_id': episode.id}):
+            with TRACER.start_as_current_span('hathor.tag.update', attributes={'episode_id': episode.id}):
                 tags_update(output_path, audio_tags)
             self.logger.debug(f'Updated database audio tags for episode {episode.id}')
         except AudioFileException as error:
             self.logger.warning(f'Unable to update tags on file {str(output_path)} : {str(error)}')
 
         key = self.storage.join(podcast.file_location, output_path.name)
-        with TRACER.start_as_current_span('hathor.storage_put', attributes={'episode_id': episode.id}):
+        with TRACER.start_as_current_span('hathor.storage.put', attributes={'episode_id': episode.id}):
             self.storage.put_file(output_path, key)
         episode.file_path = key
         episode.file_size = download_size

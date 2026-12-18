@@ -199,8 +199,8 @@ def test_a_sync_exports_a_span_tree_and_its_log_lines(world, exporters):
     world.podcast_sync(download_episodes=False)
     flush()
     finished = {s.name: s for s in spans.get_finished_spans() if s.name.startswith('hathor.')}    # the database's spans are in there too
-    assert set(finished) == {'hathor.cli.podcast.sync', 'hathor.podcast.sync', 'hathor.broadcast_update'}
-    run, one, listing = finished['hathor.cli.podcast.sync'], finished['hathor.podcast.sync'], finished['hathor.broadcast_update']
+    assert set(finished) == {'hathor.cli.podcast.sync', 'hathor.podcast.sync', 'hathor.broadcast.update'}
+    run, one, listing = finished['hathor.cli.podcast.sync'], finished['hathor.podcast.sync'], finished['hathor.broadcast.update']
     assert run.parent is None
     assert one.parent.span_id == run.context.span_id
     assert listing.parent.span_id == one.context.span_id
@@ -223,8 +223,8 @@ def test_downloads_get_a_span_per_episode_with_stages(world, exporters, mocker):
     one = finished['hathor.episode.download']
     assert dict(one.attributes) == {'episode_id': 1, 'podcast_id': 1, 'podcast_name': 'Some Show', 'archive_type': 'rss',
                                     'stage': 'download', 'downloaded': True}
-    assert finished['hathor.archive_download'].parent.span_id == one.context.span_id
-    assert finished['hathor.tag_update'].parent.span_id == one.context.span_id
+    assert finished['hathor.archive.download'].parent.span_id == one.context.span_id
+    assert finished['hathor.tag.update'].parent.span_id == one.context.span_id
     assert finished['hathor.cli.episode.download'].parent is None
     assert dict(finished['hathor.cli.episode.download'].attributes) == {'episodes_requested': 1, 'episodes_downloaded': 1, 'failures': 0}
 
@@ -246,7 +246,7 @@ def test_a_failed_podcast_marks_its_spans_and_the_run_still_reports(world, expor
         world.podcast_sync(download_episodes=False)
     flush()
     finished = {s.name: s for s in spans.get_finished_spans()}
-    for name in ('hathor.broadcast_update', 'hathor.podcast.sync', 'hathor.cli.podcast.sync'):
+    for name in ('hathor.broadcast.update', 'hathor.podcast.sync', 'hathor.cli.podcast.sync'):
         assert finished[name].status.status_code == StatusCode.ERROR
     assert finished['hathor.podcast.sync'].status.description == 'RuntimeError: cannot fetch https://www.patreon.com/rss/someshow?<hidden>'
     assert dict(finished['hathor.cli.podcast.sync'].attributes)['failures'] == 1

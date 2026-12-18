@@ -252,8 +252,8 @@ message and in a traceback. Nothing else on the record, such as extra fields, is
 `hathor.cli.episode.sync` and `hathor.cli.episode.download`), with a child for each
 podcast (`hathor.podcast.sync`: `podcast_id`, `podcast_name`, `archive_type`, `new_episodes`) and each
 episode download (`hathor.episode.download`: `episode_id`, `podcast_id`, `archive_type`), and below those
-the steps that can take time: `hathor.broadcast_update` (listing a feed or channel), `hathor.archive_download`,
-`hathor.tag_update` and `hathor.episode.cleanup`. Every HTTP call made with `requests` (feeds, artwork, the YouTube Data API and the
+the steps that can take time: `hathor.broadcast.update` (listing a feed or channel), `hathor.archive.download`,
+`hathor.tag.update` and `hathor.episode.cleanup`. Every HTTP call made with `requests` (feeds, artwork, the YouTube Data API and the
 Twitch checks) is a span too, from the standard `opentelemetry-instrumentation-requests`. A step that raises
 is marked as an error with the exception recorded. Feed URLs are never span attributes, and every URL in a
 span (the `requests` ones included, and the exception messages) has its query string, fragment and
