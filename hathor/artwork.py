@@ -8,6 +8,7 @@ from requests.exceptions import RequestException
 
 from hathor.exc import HathorException
 from hathor import utils
+from hathor.telemetry import TRACER
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 # Podcast apps ask for 1400 to 3000 pixels square, and a bigger file is only a slower page and
@@ -106,16 +107,21 @@ def load_image(source: str, max_bytes: int = MAX_IMAGE_BYTES, timeout: int = IMA
 
     Returns: the image bytes and the file extension for them, such as .jpg
     '''
-    if source.startswith(('http://', 'https://')):
-        data = _download(source, max_bytes, timeout, proxy)
-    else:
-        path = Path(source)
-        if not path.is_file():
-            raise HathorException(f'Image file not found: {source}')
-        if path.stat().st_size > max_bytes:
-            raise _too_big(max_bytes)
-        data = path.read_bytes()
-    extension = image_extension(data[:12])
-    if extension is None:
-        raise HathorException('Not a supported image, expected jpeg, png, gif or webp')
-    return _decode(data, extension)
+    remote = source.startswith(('http://', 'https://'))
+    with TRACER.start_as_current_span('hathor.artwork.load', attributes={'source': 'url' if remote else 'file'}) as span:
+        if remote:
+            data = _download(source, max_bytes, timeout, proxy)
+        else:
+            path = Path(source)
+            if not path.is_file():
+                raise HathorException(f'Image file not found: {source}')
+            if path.stat().st_size > max_bytes:
+                raise _too_big(max_bytes)
+            data = path.read_bytes()
+        extension = image_extension(data[:12])
+        if extension is None:
+            raise HathorException('Not a supported image, expected jpeg, png, gif or webp')
+        decoded, extension = _decode(data, extension)
+        span.set_attribute('bytes', len(decoded))
+        span.set_attribute('resized', decoded is not data)
+        return decoded, extension

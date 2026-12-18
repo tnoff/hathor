@@ -1,0 +1,1 @@
+Added spans for the object store (`hathor.s3.upload`, `download`, `list`, `move` and `delete_tree`, as client spans with sizes and object counts), for plugin runs (`hathor.plugin.run`) and for loading a podcast image (`hathor.artwork.load`). All are documented in `telemetry.yaml` and `docs/TELEMETRY.md`.
