@@ -22,7 +22,7 @@ jobs:
   # Decides which checks a PR needs, from the files it changes. One output per group, because the groups
   # differ: the tests do not care about the README, the image build does not care about the tests.
   #
-  #   tests      hathor/, hathor_smoke/, tests/, pyproject.toml, tox.ini, .pylintrc*, .github/
+  #   tests      hathor/, hathor_smoke/, tests/, pyproject.toml, tox.ini, .pylintrc*, telemetry.yaml, .github/
   #   image      Dockerfile, pyproject.toml, hathor/, hathor_smoke/
   #   workflows  .github/
   #
@@ -71,7 +71,7 @@ jobs:
             echo "${name}: ${value}"
             echo "${name}=${value}" >> "$GITHUB_OUTPUT"
           }
-          flag tests '^(hathor/|hathor_smoke/|tests/|pyproject\.toml$|tox\.ini$|\.pylintrc|\.github/)'
+          flag tests '^(hathor/|hathor_smoke/|tests/|pyproject\.toml$|tox\.ini$|\.pylintrc|telemetry\.yaml$|\.github/)'
           flag image '^(Dockerfile$|pyproject\.toml$|hathor/|hathor_smoke/)'
           flag workflows '^\.github/'
 

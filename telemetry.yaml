@@ -1,0 +1,124 @@
+doc: docs/TELEMETRY.md
+ignore:
+  loggers:
+  - hathor-telemetry-
+  scopes:
+  - opentelemetry.instrumentation.
+  - test
+  spans:
+  - hathor.stuck
+logs:
+  hathor:
+    fields: {}
+    levels:
+    - DEBUG
+    - INFO
+metrics: {}
+spans:
+  hathor.archive_download:
+    attributes:
+      archive_type:
+        values:
+        - rss
+        - youtube
+      episode_id: &id001
+        unbounded: one per row in the database; span attribute only, never a metric
+          label
+    description: Fetch one episode's media from its archive backend
+  hathor.broadcast_update:
+    attributes:
+      archive_type:
+        values:
+        - rss
+        - youtube
+      backfill:
+        values:
+        - 'False'
+        - 'True'
+      episodes_found:
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+      podcast_id: &id002
+        unbounded: one per row in the database; span attribute only, never a metric
+          label
+    description: List a podcast's episodes from its archive (RSS or YouTube) and store
+      the new ones
+  hathor.cleanup:
+    attributes:
+      episodes:
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+    description: Delete the files of episodes beyond a podcast's maximum
+  hathor.episode.download:
+    attributes:
+      archive_type:
+        values:
+        - rss
+        - youtube
+      downloaded:
+        values:
+        - 'False'
+        - 'True'
+      episode_id: *id001
+      podcast_id: *id002
+      podcast_name: &id005
+        unbounded: one per podcast; span attribute only, never a metric label
+      stage:
+        values:
+        - download
+        - episode sync
+    description: Download, tag and store one episode
+  hathor.episode_download:
+    attributes:
+      episodes_downloaded:
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+      episodes_requested:
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+      failures: &id003
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+    description: One download run over the requested episodes
+  hathor.episode_sync:
+    attributes:
+      failures: *id003
+      new_episodes: &id004
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+    description: 'One whole episode sync run: list new episodes for every selected
+      podcast'
+  hathor.podcast.sync:
+    attributes:
+      archive_type:
+        values:
+        - rss
+        - youtube
+      new_episodes: *id004
+      podcast_id: *id002
+      podcast_name: *id005
+      stage:
+        values:
+        - download
+        - episode sync
+    description: One podcast within an episode sync run
+  hathor.podcast_sync:
+    attributes:
+      download_episodes:
+        values:
+        - 'False'
+        - 'True'
+      failures: *id003
+      sync_web_episodes:
+        values:
+        - 'False'
+        - 'True'
+    description: 'One full podcast sync: sync web episodes and/or download episodes'
+  hathor.storage_put:
+    attributes:
+      episode_id: *id001
+    description: Store one downloaded file in the storage backend (local disk or bucket)
+  hathor.tag_update:
+    attributes:
+      episode_id: *id001
+    description: Write the audio tags of one downloaded file
