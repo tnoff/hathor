@@ -61,14 +61,30 @@ spans:
         - 'True'
       episode_id: *id001
       podcast_id: *id002
-      podcast_name: &id005
+      podcast_name: &id003
         unbounded: one per podcast; span attribute only, never a metric label
       stage:
         values:
         - download
         - episode sync
     description: Download, tag and store one episode
-  hathor.episode_download:
+  hathor.podcast.sync:
+    attributes:
+      archive_type:
+        values:
+        - rss
+        - youtube
+      new_episodes: &id005
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+      podcast_id: *id002
+      podcast_name: *id003
+      stage:
+        values:
+        - download
+        - episode sync
+    description: One podcast within an episode sync run
+  hathor.run.episode_download:
     attributes:
       episodes_downloaded:
         unbounded: a count of rows in one run; span attribute only, never a metric
@@ -76,39 +92,23 @@ spans:
       episodes_requested:
         unbounded: a count of rows in one run; span attribute only, never a metric
           label
-      failures: &id003
+      failures: &id004
         unbounded: a count of rows in one run; span attribute only, never a metric
           label
     description: One download run over the requested episodes
-  hathor.episode_sync:
+  hathor.run.episode_sync:
     attributes:
-      failures: *id003
-      new_episodes: &id004
-        unbounded: a count of rows in one run; span attribute only, never a metric
-          label
+      failures: *id004
+      new_episodes: *id005
     description: 'One whole episode sync run: list new episodes for every selected
       podcast'
-  hathor.podcast.sync:
-    attributes:
-      archive_type:
-        values:
-        - rss
-        - youtube
-      new_episodes: *id004
-      podcast_id: *id002
-      podcast_name: *id005
-      stage:
-        values:
-        - download
-        - episode sync
-    description: One podcast within an episode sync run
-  hathor.podcast_sync:
+  hathor.run.podcast_sync:
     attributes:
       download_episodes:
         values:
         - 'False'
         - 'True'
-      failures: *id003
+      failures: *id004
       sync_web_episodes:
         values:
         - 'False'

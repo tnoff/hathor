@@ -199,8 +199,8 @@ def test_a_sync_exports_a_span_tree_and_its_log_lines(world, exporters):
     world.podcast_sync(download_episodes=False)
     flush()
     finished = {s.name: s for s in spans.get_finished_spans() if s.name.startswith('hathor.')}    # the database's spans are in there too
-    assert set(finished) == {'hathor.podcast_sync', 'hathor.podcast.sync', 'hathor.broadcast_update'}
-    run, one, listing = finished['hathor.podcast_sync'], finished['hathor.podcast.sync'], finished['hathor.broadcast_update']
+    assert set(finished) == {'hathor.run.podcast_sync', 'hathor.podcast.sync', 'hathor.broadcast_update'}
+    run, one, listing = finished['hathor.run.podcast_sync'], finished['hathor.podcast.sync'], finished['hathor.broadcast_update']
     assert run.parent is None
     assert one.parent.span_id == run.context.span_id
     assert listing.parent.span_id == one.context.span_id
@@ -225,8 +225,8 @@ def test_downloads_get_a_span_per_episode_with_stages(world, exporters, mocker):
                                     'stage': 'download', 'downloaded': True}
     assert finished['hathor.archive_download'].parent.span_id == one.context.span_id
     assert finished['hathor.tag_update'].parent.span_id == one.context.span_id
-    assert finished['hathor.episode_download'].parent is None
-    assert dict(finished['hathor.episode_download'].attributes) == {'episodes_requested': 1, 'episodes_downloaded': 1, 'failures': 0}
+    assert finished['hathor.run.episode_download'].parent is None
+    assert dict(finished['hathor.run.episode_download'].attributes) == {'episodes_requested': 1, 'episodes_downloaded': 1, 'failures': 0}
 
 def test_cleanup_gets_a_span(world, exporters):
     spans, _ = exporters
@@ -246,10 +246,10 @@ def test_a_failed_podcast_marks_its_spans_and_the_run_still_reports(world, expor
         world.podcast_sync(download_episodes=False)
     flush()
     finished = {s.name: s for s in spans.get_finished_spans()}
-    for name in ('hathor.broadcast_update', 'hathor.podcast.sync', 'hathor.podcast_sync'):
+    for name in ('hathor.broadcast_update', 'hathor.podcast.sync', 'hathor.run.podcast_sync'):
         assert finished[name].status.status_code == StatusCode.ERROR
     assert finished['hathor.podcast.sync'].status.description == 'RuntimeError: cannot fetch https://www.patreon.com/rss/someshow?<hidden>'
-    assert dict(finished['hathor.podcast_sync'].attributes)['failures'] == 1
+    assert dict(finished['hathor.run.podcast_sync'].attributes)['failures'] == 1
     assert 'SECRETKEY' not in everything_exported(spans, logs)             # the recorded exception included
 
 def test_sigterm_ends_the_open_spans_so_they_are_exported(exporters):
@@ -442,7 +442,7 @@ def test_a_short_run_delivers_its_telemetry_as_the_process_exits(tmp_path, serve
     subprocess.run([sys.executable, '-I', '-c', script, str(tmp_path), feed], check=True, env=environment, timeout=60)
     assert {path for path, _ in Server.received} == {'/v1/traces', '/v1/logs'}
     payload = b''.join(body for _, body in Server.received)
-    assert b'hathor.episode_sync' in payload and b'hathor-sync' in payload and b'Syncing episodes of podcast 1' in payload
+    assert b'hathor.run.episode_sync' in payload and b'hathor-sync' in payload and b'Syncing episodes of podcast 1' in payload
     assert b'SELECT' in payload                                          # the client's own engine, built by the create_engine it imported
     assert b'SECRETKEY' not in payload and b'SECRETSIG' not in payload
 
@@ -476,7 +476,7 @@ def test_a_cli_run_exports_and_will_unwind_on_sigterm(tmp_path, mocker, exporter
         result = runner.invoke(cli, ['-c', str(config), 'podcast', 'sync', '--no-download-episodes'])
         assert result.exit_code == 0
         flush()
-        assert 'hathor.podcast_sync' in [s.name for s in spans.get_finished_spans()]
+        assert 'hathor.run.podcast_sync' in [s.name for s in spans.get_finished_spans()]
         assert logs.get_finished_logs()
         assert signal.getsignal(signal.SIGTERM) is not previous           # a killed run now unwinds and exits
     finally:

@@ -688,7 +688,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         listing what failed (carrying the new episodes as `results`) is raised at the end
         '''
         failures = []
-        with TRACER.start_as_current_span('hathor.episode_sync') as run:
+        with TRACER.start_as_current_span('hathor.run.episode_sync') as run:
             new_episodes = self.__episode_sync_cluders(include_podcasts, exclude_podcasts,
                                                        max_episode_sync=max_episode_sync, failures=failures)
             run.set_attributes({'new_episodes': len(new_episodes), 'failures': len(failures)})
@@ -932,7 +932,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
             filter(PodcastEpisode.podcast_id == Podcast.id).\
             filter(PodcastEpisode.id.in_(episode_input))
         failures = []
-        with TRACER.start_as_current_span('hathor.episode_download',
+        with TRACER.start_as_current_span('hathor.run.episode_download',
                                           attributes={'episodes_requested': len(episode_input)}) as run:
             downloaded = self.__episode_download_input(query, failures)
             run.set_attributes({'episodes_downloaded': len(downloaded), 'failures': len(failures)})
@@ -1090,7 +1090,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
         Returns: True
         '''
         failures = []
-        with TRACER.start_as_current_span('hathor.podcast_sync', attributes={
+        with TRACER.start_as_current_span('hathor.run.podcast_sync', attributes={
                 'sync_web_episodes': sync_web_episodes, 'download_episodes': download_episodes}) as run:
             if sync_web_episodes:
                 self.__episode_sync_cluders(include_podcasts, exclude_podcasts,
