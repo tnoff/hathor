@@ -248,8 +248,8 @@ written to stdout or the log file. They are masked the same way as that output (
 [What is logged](#what-is-logged)): URLs lose their query string, fragment and `user:password@`, in the
 message and in a traceback. Nothing else on the record, such as extra fields, is exported.
 
-**Traces.** Every `podcast sync`, `episode sync` and `episode download` run is a span (`hathor.run.podcast_sync`,
-`hathor.run.episode_sync` and `hathor.run.episode_download`), with a child for each
+**Traces.** Every `podcast sync`, `episode sync` and `episode download` run is a span (`hathor.cli.podcast.sync`,
+`hathor.cli.episode.sync` and `hathor.cli.episode.download`), with a child for each
 podcast (`hathor.podcast.sync`: `podcast_id`, `podcast_name`, `archive_type`, `new_episodes`) and each
 episode download (`hathor.episode.download`: `episode_id`, `podcast_id`, `archive_type`), and below those
 the steps that can take time: `hathor.broadcast_update` (listing a feed or channel), `hathor.archive_download`,

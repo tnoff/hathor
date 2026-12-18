@@ -21,7 +21,7 @@ spans:
         values:
         - rss
         - youtube
-      episode_id: &id001
+      episode_id: &id002
         unbounded: one per row in the database; span attribute only, never a metric
           label
     description: Fetch one episode's media from its archive backend
@@ -38,11 +38,43 @@ spans:
       episodes_found:
         unbounded: a count of rows in one run; span attribute only, never a metric
           label
-      podcast_id: &id002
+      podcast_id: &id003
         unbounded: one per row in the database; span attribute only, never a metric
           label
     description: List a podcast's episodes from its archive (RSS or YouTube) and store
       the new ones
+  hathor.cli.episode.download:
+    attributes:
+      episodes_downloaded:
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+      episodes_requested:
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+      failures: &id001
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+    description: One download run over the requested episodes
+  hathor.cli.episode.sync:
+    attributes:
+      failures: *id001
+      new_episodes: &id004
+        unbounded: a count of rows in one run; span attribute only, never a metric
+          label
+    description: 'One whole episode sync run: list new episodes for every selected
+      podcast'
+  hathor.cli.podcast.sync:
+    attributes:
+      download_episodes:
+        values:
+        - 'False'
+        - 'True'
+      failures: *id001
+      sync_web_episodes:
+        values:
+        - 'False'
+        - 'True'
+    description: 'One full podcast sync: sync web episodes and/or download episodes'
   hathor.episode.cleanup:
     attributes:
       episodes:
@@ -59,9 +91,9 @@ spans:
         values:
         - 'False'
         - 'True'
-      episode_id: *id001
-      podcast_id: *id002
-      podcast_name: &id003
+      episode_id: *id002
+      podcast_id: *id003
+      podcast_name: &id005
         unbounded: one per podcast; span attribute only, never a metric label
       stage:
         values:
@@ -74,51 +106,19 @@ spans:
         values:
         - rss
         - youtube
-      new_episodes: &id005
-        unbounded: a count of rows in one run; span attribute only, never a metric
-          label
-      podcast_id: *id002
-      podcast_name: *id003
+      new_episodes: *id004
+      podcast_id: *id003
+      podcast_name: *id005
       stage:
         values:
         - download
         - episode sync
     description: One podcast within an episode sync run
-  hathor.run.episode_download:
-    attributes:
-      episodes_downloaded:
-        unbounded: a count of rows in one run; span attribute only, never a metric
-          label
-      episodes_requested:
-        unbounded: a count of rows in one run; span attribute only, never a metric
-          label
-      failures: &id004
-        unbounded: a count of rows in one run; span attribute only, never a metric
-          label
-    description: One download run over the requested episodes
-  hathor.run.episode_sync:
-    attributes:
-      failures: *id004
-      new_episodes: *id005
-    description: 'One whole episode sync run: list new episodes for every selected
-      podcast'
-  hathor.run.podcast_sync:
-    attributes:
-      download_episodes:
-        values:
-        - 'False'
-        - 'True'
-      failures: *id004
-      sync_web_episodes:
-        values:
-        - 'False'
-        - 'True'
-    description: 'One full podcast sync: sync web episodes and/or download episodes'
   hathor.storage_put:
     attributes:
-      episode_id: *id001
+      episode_id: *id002
     description: Store one downloaded file in the storage backend (local disk or bucket)
   hathor.tag_update:
     attributes:
-      episode_id: *id001
+      episode_id: *id002
     description: Write the audio tags of one downloaded file
