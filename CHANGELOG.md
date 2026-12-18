@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.27.0] - 2026-12-18
+
+### Changed
+
+- Added spans for work that had none: `hathor.database.open`, `hathor.database.close` and `hathor.lease.acquire` for the database in the bucket (the lease wait is now visible), `hathor.feed.fetch` around an RSS feed fetch with its retries, and one span each for `episode index`, `storage orphans`, `podcast update-file-location` (as `hathor.cli.podcast.relocate`), `podcast delete` and `episode delete`. `hathor.archive.download` now records how it ended (`outcome`: ok, not_ready, no_space or error) and the `bytes` downloaded. All are documented in `telemetry.yaml` and `docs/TELEMETRY.md`.
+
 ## [2.26.2] - 2026-12-18
 
 ### Changed
