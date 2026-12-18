@@ -237,7 +237,7 @@ def test_cleanup_gets_a_span(world, exporters):
     world.db_session.commit()
     world.podcast_sync(sync_web_episodes=False)
     flush()
-    assert 'hathor.cleanup' in [s.name for s in spans.get_finished_spans()]
+    assert 'hathor.episode.cleanup' in [s.name for s in spans.get_finished_spans()]
 
 def test_a_failed_podcast_marks_its_spans_and_the_run_still_reports(world, exporters, mocker):
     spans, logs = exporters

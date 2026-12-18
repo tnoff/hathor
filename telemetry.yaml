@@ -43,7 +43,7 @@ spans:
           label
     description: List a podcast's episodes from its archive (RSS or YouTube) and store
       the new ones
-  hathor.cleanup:
+  hathor.episode.cleanup:
     attributes:
       episodes:
         unbounded: a count of rows in one run; span attribute only, never a metric

@@ -1160,7 +1160,7 @@ class HathorClient():  # pylint: disable=too-many-instance-attributes,too-many-p
                     delete_episodes.append(episode)
         if delete_episodes:
             self.logger.debug(f'Episodes {[i.id for i in delete_episodes]} set for deletion for max allowed from file sync')
-            with TRACER.start_as_current_span('hathor.cleanup', attributes={'episodes': len(delete_episodes)}):
+            with TRACER.start_as_current_span('hathor.episode.cleanup', attributes={'episodes': len(delete_episodes)}):
                 self.__episode_delete_file_input(delete_episodes)
 
     @run_plugins
