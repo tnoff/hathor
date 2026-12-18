@@ -10,6 +10,7 @@ from feedparser.http import ACCEPT_HEADER
 from validators import url
 
 from requests import RequestException, get, head, post
+from opentelemetry.trace import SpanKind
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
@@ -17,6 +18,7 @@ from hathor.exc import EpisodeNotReady, FunctionUndefined, HathorException, Insu
 from hathor import utils
 from hathor.podcast.sizing import ensure_fits, ytdlp_download_checked
 from hathor.podcast.youtube_api import YoutubeApi, YoutubeApiError
+from hathor.telemetry import TRACER
 
 feed_logger = getLogger(__name__)
 
@@ -191,16 +193,18 @@ def fetch_feed(feed_url: str, proxy: str | None = None):
     '''
     deadline = monotonic() + RSS_FEED_TOTAL_TIMEOUT
     attempt = 0
-    while True:
-        try:
-            return _fetch_feed_once(feed_url, deadline, proxy)
-        except _RetryableFeedError as error:
-            attempt += 1
-            if attempt > RSS_FEED_RETRIES or monotonic() + RSS_FEED_RETRY_BACKOFF > deadline:
-                raise HathorException(str(error)) from error.__cause__
-            feed_logger.warning(f'{error}, retrying in {RSS_FEED_RETRY_BACKOFF} seconds '
-                                f'(attempt {attempt} of {RSS_FEED_RETRIES})')
-            sleep(RSS_FEED_RETRY_BACKOFF)
+    with TRACER.start_as_current_span('hathor.feed.fetch', kind=SpanKind.CLIENT) as span:
+        while True:
+            span.set_attribute('attempts', attempt + 1)
+            try:
+                return _fetch_feed_once(feed_url, deadline, proxy)
+            except _RetryableFeedError as error:
+                attempt += 1
+                if attempt > RSS_FEED_RETRIES or monotonic() + RSS_FEED_RETRY_BACKOFF > deadline:
+                    raise HathorException(str(error)) from error.__cause__
+                feed_logger.warning(f'{error}, retrying in {RSS_FEED_RETRY_BACKOFF} seconds '
+                                    f'(attempt {attempt} of {RSS_FEED_RETRIES})')
+                sleep(RSS_FEED_RETRY_BACKOFF)
 
 class _RetryableFeedError(Exception):
     '''A failed feed fetch that a fresh request may clear'''

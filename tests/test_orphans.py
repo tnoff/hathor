@@ -7,6 +7,7 @@ from hathor.cli import cli
 from hathor.client import HathorClient
 from hathor.database.tables import Podcast, PodcastEpisode
 from hathor.exc import HathorException
+from tests.utils import finished
 
 PREFIX = 'lib'
 LONG_AGO = datetime.now(timezone.utc) - timedelta(days=3)
@@ -90,3 +91,12 @@ def test_the_command_lists_and_deletes(world, tmp_path, mocker):
     assert 'lib/Alpha/crashed.mp3' in bucket.objects
     runner.invoke(cli, ['-c', str(config), 'orphans', '--delete', '--min-age-hours', '1'], catch_exceptions=False)
     assert 'lib/Alpha/crashed.mp3' not in bucket.objects
+
+
+def test_the_orphan_search_gets_a_span(world, exporters):
+    spans, _ = exporters
+    client, bucket = world
+    put(bucket, 'Alpha/crashed.mp3', b'123')
+    client.storage_orphans(delete=True)
+    span = finished(spans)['hathor.cli.storage.orphans']
+    assert dict(span.attributes) == {'delete': True, 'min_age_hours': 24, 'orphans': 1, 'too_new': 0, 'deleted': 1}

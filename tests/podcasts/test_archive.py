@@ -219,6 +219,15 @@ def test_fetch_feed_timeout(mocker):
     assert sleep_mock.call_count == RSS_FEED_RETRIES
     sleep_mock.assert_called_with(RSS_FEED_RETRY_BACKOFF)
 
+def test_fetch_feed_gets_a_client_span_with_its_attempts(mocker, exporters):
+    spans, _ = exporters
+    mocker.patch('hathor.podcast.archive.sleep')
+    mocker.patch('hathor.podcast.archive.get', side_effect=[ReadTimeout('read timed out'), FeedResponse()])
+    fetch_feed('https://example.foo/feed.xml')
+    span = test_utils.finished(spans)['hathor.feed.fetch']
+    assert span.kind.name == 'CLIENT'
+    assert dict(span.attributes) == {'attempts': 2}
+
 def test_fetch_feed_retry_then_success(mocker, caplog):
     sleep_mock = mocker.patch('hathor.podcast.archive.sleep')
     get_mock = mocker.patch('hathor.podcast.archive.get',

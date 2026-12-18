@@ -8,6 +8,7 @@ from hathor.client import HathorClient
 from hathor.exc import HathorException
 from hathor.database.tables import Podcast, PodcastEpisode
 from hathor.storage import S3Storage, StoredOutputs
+from tests.utils import exported
 
 BASE = 'https://example.com/hathor/token'
 PREFIX = 'lib'
@@ -112,3 +113,13 @@ def test_stored_outputs_name_files_under_the_feeds_directory(bucket):
     assert outputs.has_feed_file('a.xml')
     outputs.delete_feed_file('a.xml')
     assert not bucket.objects
+
+
+def test_the_index_gets_a_span(world, exporters):
+    spans, _ = exporters
+    client, bucket = world
+    add(client, bucket, 'Alpha', ['A1', 'A2'])
+    client.episode_index(dry_run=True)
+    client.episode_index()
+    assert [dict(span.attributes) for span in exported(spans, 'hathor.cli.episode.index')] == [
+        {'dry_run': True, 'episodes': 2}, {'dry_run': False, 'episodes': 2, 'podcasts': 1}]
