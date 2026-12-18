@@ -1,0 +1,1 @@
+Documented how to restore an earlier database from a previous object version of the `hathor_library` bucket (the old nightly backup bucket is gone), and noted the rehearsal of finding, downloading and checking an old version.
