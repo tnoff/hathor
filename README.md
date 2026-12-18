@@ -189,6 +189,28 @@ listings) works on a snapshot, takes no Lease and uploads nothing, so it neither
   overwrites one that exists) and `hathor database export FILE` download it. `database_connection_string` is refused with this
   option.
 
+#### Restoring an earlier database
+
+The bucket is versioned and deletes a version 14 days after it is replaced, so those versions are the only backup (the old
+nightly `hathor_database_backups` bucket is gone). To go back to one:
+
+1. Suspend the sync CronJob and let a running Job finish, so no writer holds the `hathor-db` Lease.
+2. List the versions of the object `hathor_library/.hathor/hathor.db` in the `hathor_library` bucket (the key includes the
+   `hathor_library/` prefix). The listing reports the same creation time for every version, so read each one's
+   `Last-Modified` from a `HEAD` on its version id to tell them apart.
+3. Download the one you want by version id to a file and check it: `sqlite3 FILE 'PRAGMA integrity_check'` says `ok`, and
+   the row counts of `podcast` and `podcast_episode` are what you expect.
+4. From the toolbox pod, `hathor database import --replace FILE`. It takes the Lease, uploads the file as a new current
+   version and records its digest, so the next sync does not see a `DatabaseMismatch`. Prefer it to copying the old version over
+   the object by hand, which needs a `hathor database accept` afterwards.
+5. Resume the CronJob. Files the sync downloaded after the version you restored have no row any more; `hathor orphans` lists
+   them and the next sync fetches episodes the restored database does not know about again.
+
+Rehearsed on 2026-12-17 (steps 2 and 3, read only against the live bucket): 109 versions existed, from 2026-12-08 10:21 UTC to
+2026-12-09 17:31 UTC. The oldest (606208 bytes, 358 episodes) and the newest (610304 bytes, 363 episodes) both passed
+`PRAGMA integrity_check`, with 8 podcasts, 1 title filter and Alembic revision `0003` in each. Steps 4 and 5 were not run
+against production; nothing was written to the bucket.
+
 #### What is logged
 
 At `log_level: 20` (INFO), a sync says which podcast it is in and what it found
