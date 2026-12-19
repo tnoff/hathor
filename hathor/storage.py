@@ -6,7 +6,6 @@ from posixpath import normpath
 from shutil import move
 from tempfile import TemporaryDirectory
 
-from opentelemetry.trace import SpanKind
 from s3_client import (
     ObjectStorageException, OciConfig, S3Config, S3RequestError, config_from_env, delete_file, get_bytes, get_file,
     head_object, list_objects, put_bytes, upload_file,
@@ -280,11 +279,6 @@ class LocalStorage(Storage):
         self.put_file(self.path(source), destination)
 
 
-def _s3_span(name: str, **attributes):
-    '''A client span around one object-store operation; the HTTP requests under it are not traced by name'''
-    return TRACER.start_as_current_span(name, kind=SpanKind.CLIENT, attributes=attributes)
-
-
 class S3Storage(Storage):
     '''
     Files in a bucket of an S3-compatible store, through the s3-client package
@@ -374,21 +368,16 @@ class S3Storage(Storage):
         return None
 
     def put_file(self, source: Path, key: str):
-        with _s3_span('hathor.s3.upload', bytes=Path(source).stat().st_size):
-            upload_file(self.bucket, Path(source), self._object(key), config=self.config)
+        upload_file(self.bucket, Path(source), self._object(key), config=self.config)
         Path(source).unlink()
 
     def write_bytes(self, key: str, data: bytes):
-        with _s3_span('hathor.s3.upload', bytes=len(data)):
-            put_bytes(self.bucket, self._object(key), data, config=self.config,
-                      content_type=utils.guess_content_type(PurePosixPath(key).name))
+        put_bytes(self.bucket, self._object(key), data, config=self.config,
+                  content_type=utils.guess_content_type(PurePosixPath(key).name))
 
     def read_bytes(self, key: str) -> bytes:
         try:
-            with _s3_span('hathor.s3.download') as span:
-                data = get_bytes(self.bucket, self._object(key), config=self.config)
-                span.set_attribute('bytes', len(data))
-                return data
+            return get_bytes(self.bucket, self._object(key), config=self.config)
         except ObjectStorageException as error:
             # The client wraps the request error, which is where the status is
             cause = error.__cause__
@@ -414,11 +403,8 @@ class S3Storage(Storage):
         '''
         base = f'{self.prefix}/' if self.prefix else ''
         prefix = f'{self._object(directory)}/' if directory else base
-        with _s3_span('hathor.s3.list') as span:
-            found = {item['key'][len(base):]: item for item in list_objects(self.bucket, prefix, config=self.config)
-                     if not item['key'].endswith('/')}
-            span.set_attribute('objects', len(found))
-            return found
+        return {item['key'][len(base):]: item for item in list_objects(self.bucket, prefix, config=self.config)
+                if not item['key'].endswith('/')}
 
     def existing(self, keys: list[str]) -> dict[str, int]:
         if not keys:
@@ -439,7 +425,7 @@ class S3Storage(Storage):
         delete_file(self.bucket, self._object(key), config=self.config)
 
     def delete_tree(self, key: str):
-        with _s3_span('hathor.s3.delete_tree') as span:
+        with TRACER.start_as_current_span('hathor.s3.delete_tree') as span:
             deleted = 0
             for item in list_objects(self.bucket, f'{self._object(key)}/', config=self.config):
                 delete_file(self.bucket, item['key'], config=self.config)
@@ -455,7 +441,7 @@ class S3Storage(Storage):
             raise FileNotFoundError(source)
         if self.scratch is not None:
             self.scratch.mkdir(parents=True, exist_ok=True)
-        with _s3_span('hathor.s3.move') as span:
+        with TRACER.start_as_current_span('hathor.s3.move') as span:
             with TemporaryDirectory(dir=self.scratch) as staging:
                 staged = Path(staging) / PurePosixPath(source_object).name
                 get_file(self.bucket, source_object, staged, config=self.config)

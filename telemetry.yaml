@@ -4,6 +4,7 @@ ignore:
   - hathor-telemetry-
   scopes:
   - opentelemetry.instrumentation.
+  - s3_client
   - test
   spans:
   - hathor.stuck
@@ -288,36 +289,18 @@ spans:
     kind: internal
   hathor.s3.delete_tree:
     attributes:
-      objects: &id006
+      objects:
         unbounded: a count of objects in one operation; span attribute only, never
           a metric label
     description: Delete every object under a directory key in the bucket
-    kind: client
-  hathor.s3.download:
-    attributes:
-      bytes:
-        unbounded: size of one object; span attribute only, never a metric label
-    description: Download one object into memory
-    kind: client
-  hathor.s3.list:
-    attributes:
-      objects: *id006
-    description: List the objects under a directory key, or the whole library; the
-      cost of an index, orphan search or existence check
-    kind: client
+    kind: internal
   hathor.s3.move:
     attributes:
       bytes:
         unbounded: size of one object; span attribute only, never a metric label
     description: 'Move one object: download, upload under the new key and delete the
       old one (S3 has no rename)'
-    kind: client
-  hathor.s3.upload:
-    attributes:
-      bytes:
-        unbounded: size of one object; span attribute only, never a metric label
-    description: Upload one file or byte string to the bucket
-    kind: client
+    kind: internal
   hathor.storage.put:
     attributes:
       episode_id: *id002

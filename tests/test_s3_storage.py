@@ -234,20 +234,15 @@ def test_bytes_are_stored_with_a_content_type_from_the_name(storage, bucket):
                                     'hathor/.hathor/feeds/podcasts.opml': 'text/x-opml'}
 
 
-def test_object_store_operations_get_client_spans(storage, bucket, tmp_path, exporters):
+def test_multi_call_object_store_operations_get_spans(storage, bucket, tmp_path, exporters):
     del bucket
     spans, _ = exporters
     source = tmp_path / 'a.mp3'
     source.write_bytes(b'audio')
     storage.put_file(source, 'show/a.mp3')
-    storage.write_bytes('show/b.mp3', b'bb')
-    storage.read_bytes('show/a.mp3')
-    storage.list_files('show')
     storage.move('show/a.mp3', 'moved/a.mp3')
     storage.delete_tree('show')
     done = exported(spans, 'hathor.s3.')
-    assert [(span.name, dict(span.attributes)) for span in done if span.name != 'hathor.s3.list'] == [
-        ('hathor.s3.upload', {'bytes': 5}), ('hathor.s3.upload', {'bytes': 2}), ('hathor.s3.download', {'bytes': 5}),
-        ('hathor.s3.move', {'bytes': 5}), ('hathor.s3.delete_tree', {'objects': 1})]
-    assert {span.kind.name for span in done} == {'CLIENT'}
-    assert dict([span for span in done if span.name == 'hathor.s3.list'][0].attributes) == {'objects': 2}
+    assert [(span.name, dict(span.attributes)) for span in done] == [
+        ('hathor.s3.move', {'bytes': 5}), ('hathor.s3.delete_tree', {'objects': 0})]
+    assert {span.kind.name for span in done} == {'INTERNAL'}
