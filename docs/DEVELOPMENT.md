@@ -203,10 +203,13 @@ already uses.
 Three files in `.github/workflows/`, plus the fleet failure notifier:
 
 - `ci.yml` runs on pull requests. The `CI result` job is the one the branch ruleset requires. Which jobs run
-  depends on the files changed: the tests when `hathor/`, `hathor_smoke/`, `tests/`, `pyproject.toml`, `tox.ini`, `.pylintrc*` or
+  depends on the files changed: the tests when `hathor/`, `hathor_smoke/`, `ci/`, `tests/`, `pyproject.toml`, `tox.ini`, `.pylintrc*` or
   `.github/` change; the image build when the Dockerfile, `pyproject.toml`, `hathor/` or `hathor_smoke/` change; the workflow contracts check
   when `.github/` changes. The secret scan always runs. The lists are in the `changes` job, so a new top-level
   source directory has to be added there.
+  On Renovate's YouTube Data API revision PR (`.github/youtube-api-revision.txt`) two more jobs run: `youtube-contract`
+  (part of `CI result`) compares Google's discovery document with `ci/youtube-api-contract.json`, and `revision-notes`
+  (advisory) comments Google's changelog entries; see `docs/AGENTS.md`, YouTube.
 - `cd.yml` runs on pushes to `main`: the release, the image push and docker-apps bump (when `VERSION` and an image
   input changed), the mirror, the docs, and a tox cache re-warm when `pyproject.toml` or `tox.ini` changed.
 - `scheduled.yml` runs weekly, and by hand from the Actions tab. The weekly run does Renovate, branch cleanup and
