@@ -124,7 +124,8 @@ def run_plugins(func):
                 # Run plugin function with client class
                 # and result of original function
                 plugin_func = plugin[1]
-                result = plugin_func(selfie, result, *args, **kwargs)
+                with TRACER.start_as_current_span('hathor.plugin.run', attributes={'function': func_name}):
+                    result = plugin_func(selfie, result, *args, **kwargs)
         return result
     return decorator
 

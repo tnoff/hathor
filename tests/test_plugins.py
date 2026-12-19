@@ -6,6 +6,7 @@ import pytest
 from hathor import client as client_module
 from hathor.client import HathorClient, load_plugins
 from hathor.exc import HathorException
+from tests.utils import exported
 
 PLUGIN = '''
 def episode_list(self, result, *args, **kwargs):
@@ -117,3 +118,12 @@ def episode_list(self, result, *args, **kwargs):
 ''')
     client = HathorClient(plugins_directory=tmp_path)
     assert not client.episode_list(only_files=False)
+
+
+def test_a_plugin_run_gets_a_span(tmp_path, exporters):
+    spans, _ = exporters
+    write(tmp_path / 'my_plugin.py')
+    client = HathorClient(plugins_directory=tmp_path)
+    client.episode_list(only_files=False)
+    client.podcast_list()
+    assert [dict(span.attributes) for span in exported(spans, 'hathor.plugin.')] == [{'function': 'episode_list'}]

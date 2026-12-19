@@ -4,6 +4,7 @@ ignore:
   - hathor-telemetry-
   scopes:
   - opentelemetry.instrumentation.
+  - s3_client
   - test
   spans:
   - hathor.stuck
@@ -41,6 +42,21 @@ spans:
         - ok
     description: Fetch one episode's media from its archive backend; outcome says
       how it ended (ok, not_ready, no_space or error)
+    kind: internal
+  hathor.artwork.load:
+    attributes:
+      bytes:
+        unbounded: size of one image; span attribute only, never a metric label
+      resized:
+        values:
+        - 'False'
+        - 'True'
+      source:
+        values:
+        - file
+        - url
+    description: Read a podcast image from a url or file, check it is one and shrink
+      it if it is large; resized says whether it was
     kind: internal
   hathor.broadcast.update:
     attributes:
@@ -249,6 +265,13 @@ spans:
     description: Take the database lease, waiting for the holder to release it; waited
       says whether it had to
     kind: internal
+  hathor.plugin.run:
+    attributes:
+      function:
+        bounded_by: client methods a plugin can hook
+        max_values: 40
+    description: One plugin function run after the client method of the same name
+    kind: internal
   hathor.podcast.sync:
     attributes:
       archive_type:
@@ -263,6 +286,20 @@ spans:
         - download
         - episode sync
     description: One podcast within an episode sync run
+    kind: internal
+  hathor.s3.delete_tree:
+    attributes:
+      objects:
+        unbounded: a count of objects in one operation; span attribute only, never
+          a metric label
+    description: Delete every object under a directory key in the bucket
+    kind: internal
+  hathor.s3.move:
+    attributes:
+      bytes:
+        unbounded: size of one object; span attribute only, never a metric label
+    description: 'Move one object: download, upload under the new key and delete the
+      old one (S3 has no rename)'
     kind: internal
   hathor.storage.put:
     attributes:

@@ -6,6 +6,7 @@ from s3_client import ObjectStorageException, OciConfig, S3RequestError
 from hathor import storage as storage_module
 from hathor.exc import HathorException
 from hathor.storage import S3Storage
+from tests.utils import exported
 
 @pytest.fixture(name='library')
 def library_fixture(tmp_path):
@@ -231,3 +232,17 @@ def test_bytes_are_stored_with_a_content_type_from_the_name(storage, bucket):
     storage.write_bytes('.hathor/feeds/podcasts.opml', b'<opml/>')
     assert bucket.content_types == {'hathor/.hathor/index.json': 'application/json',
                                     'hathor/.hathor/feeds/podcasts.opml': 'text/x-opml'}
+
+
+def test_multi_call_object_store_operations_get_spans(storage, bucket, tmp_path, exporters):
+    del bucket
+    spans, _ = exporters
+    source = tmp_path / 'a.mp3'
+    source.write_bytes(b'audio')
+    storage.put_file(source, 'show/a.mp3')
+    storage.move('show/a.mp3', 'moved/a.mp3')
+    storage.delete_tree('show')
+    done = exported(spans, 'hathor.s3.')
+    assert [(span.name, dict(span.attributes)) for span in done] == [
+        ('hathor.s3.move', {'bytes': 5}), ('hathor.s3.delete_tree', {'objects': 0})]
+    assert {span.kind.name for span in done} == {'INTERNAL'}

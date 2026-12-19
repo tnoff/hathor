@@ -13,6 +13,7 @@ from s3_client import (
 
 from hathor.exc import HathorException
 from hathor import utils
+from hathor.telemetry import TRACER
 
 
 class Storage(ABC):
@@ -424,8 +425,12 @@ class S3Storage(Storage):
         delete_file(self.bucket, self._object(key), config=self.config)
 
     def delete_tree(self, key: str):
-        for item in list_objects(self.bucket, f'{self._object(key)}/', config=self.config):
-            delete_file(self.bucket, item['key'], config=self.config)
+        with TRACER.start_as_current_span('hathor.s3.delete_tree') as span:
+            deleted = 0
+            for item in list_objects(self.bucket, f'{self._object(key)}/', config=self.config):
+                delete_file(self.bucket, item['key'], config=self.config)
+                deleted += 1
+            span.set_attribute('objects', deleted)
 
     def move(self, source: str, destination: str):
         # No rename in S3, and the client has no server side copy: download, upload, then delete
@@ -436,11 +441,13 @@ class S3Storage(Storage):
             raise FileNotFoundError(source)
         if self.scratch is not None:
             self.scratch.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=self.scratch) as staging:
-            staged = Path(staging) / PurePosixPath(source_object).name
-            get_file(self.bucket, source_object, staged, config=self.config)
-            upload_file(self.bucket, staged, destination_object, config=self.config)
-        delete_file(self.bucket, source_object, config=self.config)
+        with TRACER.start_as_current_span('hathor.s3.move') as span:
+            with TemporaryDirectory(dir=self.scratch) as staging:
+                staged = Path(staging) / PurePosixPath(source_object).name
+                get_file(self.bucket, source_object, staged, config=self.config)
+                span.set_attribute('bytes', staged.stat().st_size)
+                upload_file(self.bucket, staged, destination_object, config=self.config)
+            delete_file(self.bucket, source_object, config=self.config)
 
 
 OUTPUT_DIRECTORY = '.hathor'

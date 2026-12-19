@@ -16,6 +16,7 @@ from hathor.cli import cli
 from hathor.client import HathorClient
 from hathor.database.tables import Podcast, PodcastEpisode
 from hathor.exc import HathorException
+from tests.utils import exported
 
 BASE = 'https://example.com/hathor/TOKEN'
 
@@ -422,3 +423,15 @@ def test_cli_sets_and_removes_an_image(tmp_path):
     result = runner.invoke(cli, ['-c', str(config), '--json', 'podcast', 'update', '1', '--remove-image'])
     assert json.loads(result.output)['image'] is None
     assert not (library / '.artwork' / '1.png').exists()
+
+
+def test_loading_an_image_gets_a_span(tmp_path, exporters):
+    spans, _ = exporters
+    small = tmp_path / 'small.png'
+    small.write_bytes(make_image())
+    big = tmp_path / 'big.png'
+    big.write_bytes(make_image(size=(artwork.MAX_IMAGE_SIDE + 100, 10)))
+    artwork.load_image(str(small))
+    artwork.load_image(str(big))
+    assert [dict(span.attributes)['source'] for span in exported(spans, 'hathor.artwork.')] == ['file', 'file']
+    assert [dict(span.attributes)['resized'] for span in exported(spans, 'hathor.artwork.')] == [False, True]
