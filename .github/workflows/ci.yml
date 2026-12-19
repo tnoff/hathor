@@ -22,9 +22,10 @@ jobs:
   # Decides which checks a PR needs, from the files it changes. One output per group, because the groups
   # differ: the tests do not care about the README, the image build does not care about the tests.
   #
-  #   tests      hathor/, hathor_smoke/, tests/, pyproject.toml, tox.ini, .pylintrc*, telemetry.yaml, .github/
+  #   tests      hathor/, hathor_smoke/, ci/, tests/, pyproject.toml, tox.ini, .pylintrc*, telemetry.yaml, .github/
   #   image      Dockerfile, pyproject.toml, hathor/, hathor_smoke/
   #   workflows  .github/
+  #   youtube_revision  .github/youtube-api-revision.txt, for the two YouTube API jobs below
   #
   # This is an ALLOW-list: a path not named here runs nothing. So a new top-level source directory (a move to
   # src/, say) must be added to `tests` or its changes ship untested. The secret scan is not gated at all:
@@ -44,6 +45,7 @@ jobs:
       tests: ${{ steps.filter.outputs.tests }}
       image: ${{ steps.filter.outputs.image }}
       workflows: ${{ steps.filter.outputs.workflows }}
+      youtube_revision: ${{ steps.filter.outputs.youtube_revision }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -71,9 +73,10 @@ jobs:
             echo "${name}: ${value}"
             echo "${name}=${value}" >> "$GITHUB_OUTPUT"
           }
-          flag tests '^(hathor/|hathor_smoke/|tests/|pyproject\.toml$|tox\.ini$|\.pylintrc|telemetry\.yaml$|\.github/)'
+          flag tests '^(hathor/|hathor_smoke/|ci/|tests/|pyproject\.toml$|tox\.ini$|\.pylintrc|telemetry\.yaml$|\.github/)'
           flag image '^(Dockerfile$|pyproject\.toml$|hathor/|hathor_smoke/)'
           flag workflows '^\.github/'
+          flag youtube_revision '^\.github/youtube-api-revision\.txt$'
 
   # Secret scan and workflow contracts in one job (composite actions, so one runner and one checkout).
   #
@@ -152,6 +155,79 @@ jobs:
       app_client_id: ${{ secrets.CI_APP_CLIENT_ID }}
       app_private_key: ${{ secrets.CI_APP_PRIVATE_KEY }}
 
+  # Renovate's PR for a new YouTube Data API revision date says nothing about what changed. This compares Google's
+  # discovery document with ci/youtube-api-contract.json, the slice we use (the three methods, their parameters and the
+  # response fields we read): green means nothing we depend on moved, so the PR can merge; red prints the diff.
+  # Gated on the revision file so an unrelated PR cannot fail because Google changed something since the last bump.
+  # IN `result`'s needs, so a real change blocks the merge until someone has read it (and a failed fetch blocks it
+  # until a rerun, which is acceptable on a PR that appears a few times a month).
+  youtube-contract:
+    name: YouTube API contract
+    needs: changes
+    if: needs.changes.outputs.youtube_revision == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare with the committed contract
+        run: |
+          set -euo pipefail
+          python3 -m ci._youtube_api_contract | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  # Renovate's PR for a new YouTube Data API revision date only says "old date -> new date", because a custom
+  # datasource cannot carry release notes. This posts Google's entries in between (ci/_youtube_revision_notes.py) as
+  # one comment, found by its marker and updated in place, because Renovate rewrites the PR body whenever it rebases.
+  # The contract job above sees the shape; this is for what only Google's prose says (deprecations, quotas, behavior).
+  #
+  # ADVISORY: deliberately NOT in `result`'s needs, so a flaky fetch from developers.google.com cannot block a merge.
+  # A fork's GITHUB_TOKEN cannot comment, hence the repository check.
+  revision-notes:
+    name: YouTube revision notes
+    needs: changes
+    if: needs.changes.outputs.youtube_revision == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build the notes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin "${BASE_REF}"
+          python3 -m ci._youtube_revision_notes --base "origin/${BASE_REF}" > "${RUNNER_TEMP}/notes.md"
+          cat "${RUNNER_TEMP}/notes.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ ! -s "${RUNNER_TEMP}/notes.md" ]; then
+            echo "no notes to post"
+            exit 0
+          fi
+          marker='<!-- youtube-revision-notes -->'
+          id="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
+            --jq ".[] | select(.body | startswith(\"${marker}\")) | .id" | sed -n 1p)"
+          if [ -n "${id}" ]; then
+            gh api --method PATCH "repos/${REPO}/issues/comments/${id}" -F "body=@${RUNNER_TEMP}/notes.md" > /dev/null
+          else
+            gh api --method POST "repos/${REPO}/issues/${PR}/comments" -F "body=@${RUNNER_TEMP}/notes.md" > /dev/null
+          fi
+
   result:
     name: CI result
     # The stable name for the branch ruleset to require.
@@ -162,7 +238,7 @@ jobs:
     # This job always runs and its name never changes, so the ruleset requires exactly one context and the
     # jobs underneath stay free to change.
     if: always()
-    needs: [changes, checks, test, build]
+    needs: [changes, checks, test, build, youtube-contract]
     runs-on: ubuntu-26.04
     steps:
       - name: Summarise
@@ -171,6 +247,7 @@ jobs:
           echo "checks:     ${{ needs.checks.result }}"
           echo "test:       ${{ needs.test.result }}"
           echo "build:      ${{ needs.build.result }}"
+          echo "youtube:    ${{ needs.youtube-contract.result }}"
 
       - name: Fail if any job failed
         # `skipped` is deliberately allowed: a PR that touches no source skips the tests and the image build, which is the intended outcome.
@@ -178,7 +255,8 @@ jobs:
           needs.changes.result == 'failure' || needs.changes.result == 'cancelled' ||
           needs.checks.result == 'failure' || needs.checks.result == 'cancelled' ||
           needs.test.result == 'failure' || needs.test.result == 'cancelled' ||
-          needs.build.result == 'failure' || needs.build.result == 'cancelled'
+          needs.build.result == 'failure' || needs.build.result == 'cancelled' ||
+          needs.youtube-contract.result == 'failure' || needs.youtube-contract.result == 'cancelled'
         run: |
           echo "::error::One or more CI jobs did not pass."
           exit 1

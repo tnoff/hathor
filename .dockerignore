@@ -16,6 +16,9 @@ venv/
 .venv/
 env/
 
+# CI tooling (ci/_*.py and the YouTube API contract); the image needs none of it
+ci/
+
 # Test + lint artifacts
 .tox/
 .pytest_cache/

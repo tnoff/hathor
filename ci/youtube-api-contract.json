@@ -1,0 +1,111 @@
+{
+  "channels.list": {
+    "httpMethod": "GET",
+    "parameters": {
+      "fields": {
+        "location": "query",
+        "type": "string"
+      },
+      "id": {
+        "location": "query",
+        "repeated": true,
+        "type": "string"
+      },
+      "part": {
+        "location": "query",
+        "repeated": true,
+        "required": true,
+        "type": "string"
+      }
+    },
+    "path": "youtube/v3/channels",
+    "response": {
+      "items[].contentDetails.relatedPlaylists.uploads": {
+        "type": "string"
+      }
+    }
+  },
+  "playlistItems.list": {
+    "httpMethod": "GET",
+    "parameters": {
+      "fields": {
+        "location": "query",
+        "type": "string"
+      },
+      "maxResults": {
+        "default": "5",
+        "format": "uint32",
+        "location": "query",
+        "maximum": "50",
+        "minimum": "0",
+        "type": "integer"
+      },
+      "pageToken": {
+        "location": "query",
+        "type": "string"
+      },
+      "part": {
+        "location": "query",
+        "repeated": true,
+        "required": true,
+        "type": "string"
+      },
+      "playlistId": {
+        "location": "query",
+        "type": "string"
+      }
+    },
+    "path": "youtube/v3/playlistItems",
+    "response": {
+      "items[].contentDetails.videoPublishedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "items[].snippet.description": {
+        "type": "string"
+      },
+      "items[].snippet.resourceId.videoId": {
+        "type": "string"
+      },
+      "items[].snippet.title": {
+        "type": "string"
+      },
+      "nextPageToken": {
+        "type": "string"
+      }
+    }
+  },
+  "videos.list": {
+    "httpMethod": "GET",
+    "parameters": {
+      "fields": {
+        "location": "query",
+        "type": "string"
+      },
+      "id": {
+        "location": "query",
+        "repeated": true,
+        "type": "string"
+      },
+      "part": {
+        "location": "query",
+        "repeated": true,
+        "required": true,
+        "type": "string"
+      }
+    },
+    "path": "youtube/v3/videos",
+    "response": {
+      "items[].contentDetails.duration": {
+        "type": "string"
+      },
+      "items[].liveStreamingDetails.actualEndTime": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "items[].snippet.liveBroadcastContent": {
+        "type": "string"
+      }
+    }
+  }
+}
