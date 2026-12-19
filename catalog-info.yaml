@@ -26,3 +26,4 @@ spec:
   dependsOn:
     - component:default/dappertable
     - component:default/github-workflows
+    - component:default/otel-contract
