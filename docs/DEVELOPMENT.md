@@ -207,9 +207,9 @@ Three files in `.github/workflows/`, plus the fleet failure notifier:
   `.github/` change; the image build when the Dockerfile, `pyproject.toml`, `hathor/` or `hathor_smoke/` change; the workflow contracts check
   when `.github/` changes. The secret scan always runs. The lists are in the `changes` job, so a new top-level
   source directory has to be added there.
-  On Renovate's YouTube Data API revision PR (`.github/youtube-api-revision.txt`) two more jobs run: `youtube-contract`
-  (part of `CI result`) compares Google's discovery document with `ci/youtube-api-contract.json`, and `revision-notes`
-  (advisory) comments Google's changelog entries; see `docs/AGENTS.md`, YouTube.
+  On Renovate's YouTube Data API revision PR (`.github/youtube-api-revision.txt`) one more job runs: `youtube-contract`
+  (part of `CI result`) compares Google's discovery document with `ci/youtube-api-contract.json`; see
+  `docs/AGENTS.md`, YouTube.
 - `cd.yml` runs on pushes to `main`: the release, the image push and docker-apps bump (when `VERSION` and an image
   input changed), the mirror, the docs, and a tox cache re-warm when `pyproject.toml` or `tox.ini` changed.
 - `scheduled.yml` runs weekly, and by hand from the Actions tab. The weekly run does Renovate, branch cleanup and
