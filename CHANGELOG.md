@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.28.0] - 2026-12-19
+
+### Changed
+
+- Added spans for the multi-call object store operations (`hathor.s3.move` and `hathor.s3.delete_tree`, with byte and object counts), for plugin runs (`hathor.plugin.run`) and for loading a podcast image (`hathor.artwork.load`). The individual uploads, downloads, listings and deletes are now traced by s3-client v0.6.0 (`s3_client.*` client spans, nested under these), which hathor updates to; its spans are documented in that library's own contract, so the manifest ignores the `s3_client` scope. All of hathor's are in `telemetry.yaml` and `docs/TELEMETRY.md`.
+
 ## [2.27.0] - 2026-12-18
 
 ### Changed
