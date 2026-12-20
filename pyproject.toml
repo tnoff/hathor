@@ -52,7 +52,7 @@ test = [
     "requests-mock==1.12.1",
     "bandit==1.9.4",
     # Fails the tests when the spans and logs they see differ from telemetry.yaml.
-    "otel-contract @ git+https://github.com/tnoff/otel-contract@v0.4.0",
+    "otel-contract @ git+https://github.com/tnoff/otel-contract@v0.6.0",
 ]
 
 [project.scripts]
