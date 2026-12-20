@@ -1,1 +1,0 @@
-Declared in `telemetry.yaml` that its spans and logs are the `hathor-sync` service's, under the `hathor` component, and moved the test dependency on otel-contract to 0.6.0, which checks those keys. Nothing a sync does or emits changed.

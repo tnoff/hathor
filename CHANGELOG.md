@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.28.2] - 2026-12-20
+
+### Changed
+
+- Declared in `telemetry.yaml` that its spans and logs are the `hathor-sync` service's, under the `hathor` component, and moved the test dependency on otel-contract to 0.6.0, which checks those keys. Nothing a sync does or emits changed.
+
 ## [2.28.1] - 2026-12-19
 
 ### Changed
