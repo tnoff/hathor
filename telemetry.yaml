@@ -23,6 +23,10 @@ logs:
     - ERROR
     - INFO
     - WARNING
+  hathor.telemetry:
+    fields: {}
+    levels:
+    - WARNING
 metrics: {}
 service: hathor-sync
 spans:
@@ -332,6 +336,13 @@ spans:
         values:
         - 'False'
         - 'True'
+      route:
+        values:
+        - feeds
+        - files
+        - index
+        - page
+        - unknown
       status:
         values:
         - '200'
@@ -340,10 +351,11 @@ spans:
         - '405'
         - '416'
         - '502'
-    description: One HTTP request to the bucket reader behind nginx (hathor-server);
-      outcome says how it ended (ok, not_found, method_not_allowed, range_not_satisfiable,
-      store_error, or aborted when a read failed after the headers went out). The
-      object's key is never recorded
+    description: One HTTP request to hathor-server, the podcast site; outcome says
+      how it ended (ok, not_found, method_not_allowed, range_not_satisfiable, store_error,
+      or aborted when a read failed after the headers went out) and route which part
+      of the site it was for. The path is never recorded, since the token is in it.
+      The health probe is not a span
     kind: server
   hathor.storage.put:
     attributes:

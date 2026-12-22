@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Podcasts</title>
+  <style>
+    :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --muted: #6e6e73; --line: #d2d2d7; --accent: #0a66c2; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --bg: #1c1c1e; --muted: #98989d; --line: #3a3a3c; --accent: #6cb2ff; } }
+    body { margin: 0; font: 16px/1.4 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+    main { max-width: 42rem; margin: 0 auto; padding: 1rem; }
+    h1 { font-size: 1.4rem; margin: .5rem 0 0; }
+    h2 { display: flex; align-items: center; gap: .65rem; font-size: 1.05rem; margin: 1.6rem 0 .3rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+    h2 img { width: 48px; height: 48px; flex: none; object-fit: cover; border-radius: .4rem; background: var(--line); }
+    .muted { color: var(--muted); font-size: .85rem; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { padding: .7rem 0; border-bottom: 1px solid var(--line); }
+    a { color: var(--accent); text-decoration: none; display: block; padding: .15rem 0; }
+    a .title { font-weight: 600; }
+    p.feed { display: flex; align-items: center; gap: .75rem; margin: .4rem 0; }
+    p.feed a { display: inline; }
+    button.copy { font: inherit; font-size: .8rem; color: var(--fg); background: transparent;
+                  border: 1px solid var(--line); border-radius: .4rem; padding: .2rem .55rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Podcasts</h1>
+  <p class="muted" id="status">Loading&hellip;</p>
+  <div id="podcasts"></div>
+</main>
+<script>
+// Everything is built with textContent, never innerHTML: titles come from feeds.
+function formatSize(bytes) {
+  if (bytes == null) return '';
+  var units = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+  while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
+  return bytes.toFixed(i > 1 ? 1 : 0) + ' ' + units[i];
+}
+function fileUrl(path) {
+  return 'files/' + path.split('/').map(encodeURIComponent).join('/');
+}
+// index.json paths are relative to this page; encode each segment, never the slashes.
+function relativeUrl(path) {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+function el(tag, text, className) {
+  var node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+// The address of a feed or opml as a podcast app needs it: absolute.
+function absolute(relative) {
+  return new URL(relative, window.location.href).href;
+}
+function copyButton(relative) {
+  var button = el('button', 'Copy feed URL', 'copy');
+  button.type = 'button';
+  button.addEventListener('click', function () {
+    navigator.clipboard.writeText(absolute(relative)).then(function () {
+      button.textContent = 'Copied';
+    }, function () {
+      button.textContent = 'Copy failed: long-press the link instead';
+    });
+  });
+  return button;
+}
+function feedLine(label, relative) {
+  var line = el('p', null, 'feed');
+  var link = el('a', label);
+  link.href = relative;
+  line.appendChild(link);
+  line.appendChild(copyButton(relative));
+  return line;
+}
+function render(index) {
+  var root = document.getElementById('podcasts');
+  var count = 0;
+  if (index.opml) {
+    root.appendChild(feedLine('All feeds (OPML)', index.opml));
+  }
+  index.podcasts.forEach(function (podcast) {
+    var heading = el('h2');
+    if (podcast.image) {
+      // The stored artwork, shown small: hathor keeps it at 1400px or less. Decorative, and
+      // dropped if it fails to load so a missing file leaves no broken-image box.
+      var art = el('img');
+      art.src = relativeUrl(podcast.image);
+      art.alt = '';
+      art.width = art.height = 48;
+      art.loading = 'lazy';
+      art.onerror = function () { art.remove(); };
+      heading.appendChild(art);
+    }
+    heading.appendChild(el('span', podcast.name));
+    root.appendChild(heading);
+    if (podcast.feed) {
+      root.appendChild(feedLine('RSS feed', podcast.feed));
+    }
+    var list = el('ul');
+    podcast.episodes.forEach(function (ep) {
+      count++;
+      var link = el('a');
+      link.href = fileUrl(ep.path);
+      // Same origin, so the browser saves it under the readable name.
+      link.download = ep.filename;
+      link.appendChild(el('span', ep.title || ep.filename, 'title'));
+      link.appendChild(el('span', [ep.date, formatSize(ep.size)].filter(Boolean).join(' · '), 'muted'));
+      link.lastChild.style.display = 'block';
+      var item = el('li');
+      item.appendChild(link);
+      list.appendChild(item);
+    });
+    root.appendChild(list);
+  });
+  var when = index.generated_at ? new Date(index.generated_at).toLocaleString() : 'unknown';
+  document.getElementById('status').textContent =
+    count ? count + (count === 1 ? ' episode' : ' episodes') + ', updated ' + when : 'No episodes yet.';
+}
+fetch('index.json', { cache: 'no-store' })
+  .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+  .then(render)
+  .catch(function (err) {
+    document.getElementById('status').textContent = 'No episodes available yet (' + err.message + ').';
+  });
+</script>
+</body>
+</html>

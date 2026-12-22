@@ -69,3 +69,4 @@ exclude = ["tests*"]
 
 [tool.setuptools.package-data]
 "hathor.database.migrations" = ["script.py.mako"]
+"hathor" = ["server_page.html"]
