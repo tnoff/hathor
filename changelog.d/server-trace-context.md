@@ -1,0 +1,1 @@
+`hathor-server` now reads a `traceparent` header from the request, so when the ingress traces a request the server's `hathor.server.request` span is a child of the ingress's span and both are in one trace. A request without one, or with one that cannot be read, is a trace of its own as before.

@@ -31,6 +31,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 import click
+from opentelemetry.propagate import extract
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from s3_client import ObjectStorageException, config_from_env, get_bytes, head_object
 
@@ -258,7 +259,9 @@ class Handler(BaseHTTPRequestHandler):
         self.noted = {}
         started = time.monotonic()
         try:
-            with TRACER.start_as_current_span('hathor.server.request', kind=SpanKind.SERVER, attributes={METHOD: self.command}) as span:
+            # A traceparent from the ingress makes this span a child of the ingress's, so one trace has both
+            with TRACER.start_as_current_span('hathor.server.request', context=extract(self.headers), kind=SpanKind.SERVER,
+                                              attributes={METHOD: self.command}) as span:
                 yield span
         finally:
             LOGGER.info('%s %s %s %s bytes %.3fs', self.command, self.noted.get(ROUTE, 'unknown'), self.noted.get(STATUS, 0),
