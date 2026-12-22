@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.0] - 2026-12-22
+
+### Changed
+
+- Added `hathor-server`, which serves the whole podcast site read only from the library bucket: the link page, `index.json`, the feeds and the files (GET and HEAD, `Range`, `Last-Modified`, no directory listings), all under `<base path>/<token>/` with the token as the only authentication, and a `/_health` for probes. Reads are signed with the pod's resource principal when `S3_BACKEND=oci`, so a deployment no longer needs nginx and an `rclone serve http` sidecar. Each request is a `hathor.server.request` span with the HTTP semantic convention attributes, from which request rate, latency and size can be computed.
+
 ## [2.28.2] - 2026-12-20
 
 ### Changed
