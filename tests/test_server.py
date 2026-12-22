@@ -284,6 +284,15 @@ def test_connections_turned_away_are_warned_about_once(bucket, monkeypatch, capl
         found.close()
     assert [record.getMessage() for record in caplog.records] == ['Turning connections away with a 503: all 1 are in use']
 
+def test_a_traceparent_from_the_ingress_is_the_parent_of_the_request_span(library, exporters):
+    spans, _ = exporters
+    trace_id, parent_id = '4bf92f3577b34da6a3ce929d0e0e4736', '00f067aa0ba902b7'
+    library.ask('GET', f'{BASE}/index.json', {'traceparent': f'00-{trace_id}-{parent_id}-01'})
+    library.ask('GET', f'{BASE}/index.json', {'traceparent': 'nonsense'})
+    joined, alone = request_spans(spans, 2)
+    assert format(joined.context.trace_id, '032x') == trace_id and format(joined.parent.span_id, '016x') == parent_id
+    assert alone.parent is None and alone.context.trace_id != joined.context.trace_id       # a bad header is ignored, not an error
+
 def test_a_failed_request_is_an_error_span_and_a_log(library, exporters, monkeypatch):
     spans, logs = exporters
     def refuse(*_args, **_kwargs):
