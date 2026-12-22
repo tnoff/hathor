@@ -20,7 +20,13 @@ logs:
     fields: {}
     levels:
     - DEBUG
+    - ERROR
     - INFO
+    - WARNING
+  hathor.telemetry:
+    fields: {}
+    levels:
+    - WARNING
 metrics: {}
 service: hathor-sync
 spans:
@@ -303,6 +309,55 @@ spans:
     description: 'Move one object: download, upload under the new key and delete the
       old one (S3 has no rename)'
     kind: internal
+  hathor.server.request:
+    attributes:
+      http.request.method:
+        values:
+        - CONNECT
+        - DELETE
+        - GET
+        - HEAD
+        - OPTIONS
+        - PATCH
+        - POST
+        - PUT
+        - TRACE
+      http.response.body.size:
+        unbounded: bytes of one object sent; span attribute only, never a metric label
+      http.response.status_code:
+        values:
+        - '200'
+        - '206'
+        - '404'
+        - '405'
+        - '416'
+        - '502'
+      http.route:
+        values:
+        - feeds
+        - files
+        - index
+        - page
+        - unknown
+      outcome:
+        values:
+        - aborted
+        - method_not_allowed
+        - not_found
+        - ok
+        - range_not_satisfiable
+        - store_error
+      ranged:
+        values:
+        - 'False'
+        - 'True'
+    description: One HTTP request to hathor-server, the podcast site, with the HTTP
+      semantic convention attributes (http.route is which part of the site, not the
+      path); outcome says how it ended (ok, not_found, method_not_allowed, range_not_satisfiable,
+      store_error, or aborted when a read failed after the headers went out). The
+      path is never recorded, since the token is in it. The health probe is not a
+      span
+    kind: server
   hathor.storage.put:
     attributes:
       episode_id: *id002

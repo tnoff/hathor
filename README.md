@@ -654,6 +654,51 @@ Extract cover art from an audio file:
 $ audio-tool picture-extract <audio-file> <output-file>
 ```
 
+## Server
+
+`hathor-server` is the whole podcast site: the link page, `index.json`, the feeds and the library's
+files, read from the bucket and served read only. It replaces nginx and an `rclone serve http` sidecar
+in the Kubernetes deployment. It reads with the same client hathor writes with, so on Oracle Object
+Storage it signs with the pod's resource principal (`S3_BACKEND=oci`) and no key is stored.
+
+```
+$ HATHOR_TOKEN=... hathor-server --bucket hathor_library --address 0.0.0.0 --port 8080
+```
+
+Everything is under `<base path>/<token>/` (`--base-path`, `/hathor` by default), and the token is the only
+authentication: any other path, a wrong token included, is a 404. The token is compared in constant time
+and is never logged or put on a span.
+
+| Path | |
+|---|---|
+| `<token>/` | the link page, which reads `index.json` |
+| `<token>/index.json` | `.hathor/index.json`, not cached |
+| `<token>/files/<key>` | the library; nothing in `.hathor/` (the database) is served |
+| `<token>/feeds/<name>` | `.hathor/feeds/<name>`: the feeds (`application/rss+xml`), the opml and the artwork, not cached |
+| `/_health` | 200 for probes, outside the token; not logged or traced |
+
+- `GET` and `HEAD` only; every other verb is a 405. A path that ends in `/`, or has a `.` or `..` segment,
+  is a 404: there are no directory listings.
+- `Range` (one range, `bytes=a-b`, `a-` or `-n`) answers 206, and one past the end 416. `Last-Modified`
+  is sent and there is no `ETag`; `If-Range` only matches the `Last-Modified` value.
+- `Content-Type` of a file comes from its extension, then from what the bucket has, then
+  `application/octet-stream`.
+- Nothing is cached: each request is a `HEAD` and then reads of `--chunk-mib` MiB (4 by default), so
+  the bytes held for one download are that much however large the file, and a feed the sync has just
+  rewritten is what the next request gets. If an object is rewritten while it is being sent the
+  connection is dropped, so the client sees a short body and retries rather than a corrupt file.
+- A bucket that cannot be reached or read is a 502. At most `--max-connections` (64) are served at once and
+  the next is a 503, since each is a thread. A client that is silent for 60 seconds is dropped. SIGTERM stops it
+  with exit code 0.
+- It is a plain HTTP server for a reverse proxy to sit in front of (the Kubernetes ingress), not for the
+  open internet by itself.
+- Telemetry (the usual `OTEL_*` variables): each request is a `hathor.server.request` span with s3-client's
+  spans under it, and one INFO log line (method, part of the site, status, bytes, seconds). The span has
+  OpenTelemetry's HTTP attributes (`http.request.method`, `http.route`, `http.response.status_code`,
+  `http.response.body.size`; `http.route` is the part of the site: `files`, `feeds`, `index`, `page`). There
+  are no metrics: request rate, latency and size come from the spans (span metrics in the collector or
+  Tempo). None of it ever has the path, since the token is in it.
+
 ## Smoke Test
 
 `hathor-smoke` checks a deployed server from the outside, the way a phone uses it, and exits 1 if
