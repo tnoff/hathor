@@ -267,42 +267,10 @@ def test_every_request_is_a_span_without_the_key(library, exporters):
     assert dict(missing.attributes) == {'http.request.method': 'GET', 'http.route': 'files', 'http.response.status_code': 404, 'outcome': 'not_found'}
     assert dict(refused.attributes) == {'http.request.method': 'PUT', 'http.response.status_code': 405, 'outcome': 'method_not_allowed'}
     assert dict(whole.attributes) == {'http.request.method': 'GET', 'http.route': 'files', 'http.response.status_code': 200, 'ranged': False, 'http.response.body.size': len(EPISODE), 'outcome': 'ok'}
-    assert 'one.mp3' not in str([dict(span.attributes) for span in request_spans(spans, 4)])
+    everything = str([(dict(span.attributes), span.name) for span in request_spans(spans, 4)])
+    assert 'one.mp3' not in everything and TOKEN not in everything
 
-def collected(reader):
-    '''What the metric reader has by metric name: {name: {frozenset of labels: data point}}'''
-    found = {}
-    data = reader.get_metrics_data()
-    for resource in (data.resource_metrics if data else []):
-        for scope in resource.scope_metrics:
-            for metric in scope.metrics:
-                found[metric.name] = {frozenset(point.attributes.items()): point for point in metric.data.data_points}
-    return found
-
-def test_every_request_is_counted_and_timed_by_route_and_status(library, metric_reader):
-    library.ask('GET', f'{BASE}/files/show/one.mp3', {'Range': 'bytes=0-9'})
-    library.ask('GET', f'{BASE}/files/show/one.mp3')
-    library.ask('GET', f'{BASE}/files/missing.mp3')
-    library.ask('PUT', f'{BASE}/files/show/one.mp3')
-    library.ask('GET', f'{BASE}/')
-    library.ask('GET', '/_health')
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and sum(point.count for point in collected(metric_reader).get('http.server.request.duration', {}).values()) < 5:
-        time.sleep(0.01)
-    found = collected(metric_reader)
-    def labels(method, route, status):
-        return frozenset({'http.request.method': method, 'http.route': route, 'http.response.status_code': status}.items())
-    duration, size = found['http.server.request.duration'], found['http.server.response.body.size']
-    assert {key: point.count for key, point in duration.items()} == {
-        labels('GET', 'files', 206): 1, labels('GET', 'files', 200): 1, labels('GET', 'files', 404): 1,
-        labels('PUT', 'unknown', 405): 1, labels('GET', 'page', 200): 1}              # the probe is not counted
-    assert size[labels('GET', 'files', 206)].sum == 10 and size[labels('GET', 'files', 200)].sum == len(EPISODE)
-    assert size[labels('GET', 'files', 404)].sum == 0
-    assert all(point.sum >= 0 for point in duration.values())
-    assert {key: point.value for key, point in found['http.server.active_requests'].items()} == {
-        frozenset({'http.request.method': 'GET'}.items()): 0, frozenset({'http.request.method': 'PUT'}.items()): 0}   # all done
-
-def test_a_connection_turned_away_is_counted_and_warned_about_once(bucket, monkeypatch, metric_reader, caplog):
+def test_connections_turned_away_are_warned_about_once(bucket, monkeypatch, caplog):
     monkeypatch.setattr(server, 'head_object', bucket.head_object)
     found = Library(bucket, server.Site(bucket='hathor_library', token=TOKEN), max_connections=1)
     try:
@@ -314,7 +282,6 @@ def test_a_connection_turned_away_is_counted_and_warned_about_once(bucket, monke
         holder.close()
     finally:
         found.close()
-    assert collected(metric_reader)['hathor.server.rejected_connections'][frozenset()].value == 3
     assert [record.getMessage() for record in caplog.records] == ['Turning connections away with a 503: all 1 are in use']
 
 def test_a_failed_request_is_an_error_span_and_a_log(library, exporters, monkeypatch):

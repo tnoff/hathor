@@ -15,7 +15,6 @@ served
 
 Nothing here logs or records a path: the token is in it
 '''
-from collections import namedtuple
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from email.utils import formatdate
@@ -32,7 +31,6 @@ import time
 from urllib.parse import unquote, urlsplit
 
 import click
-from opentelemetry import metrics
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from s3_client import ObjectStorageException, config_from_env, get_bytes, head_object
 
@@ -79,28 +77,8 @@ NO_INDEX = {'X-Robots-Tag': 'noindex, nofollow'}
 HEALTH_PATH = '/_health'
 # Attribute names are OpenTelemetry's HTTP semantic conventions where it has one
 METHOD, ROUTE, STATUS, SIZE = 'http.request.method', 'http.route', 'http.response.status_code', 'http.response.body.size'
-# Seconds. The conventions' buckets, then longer ones: a download on a phone takes minutes
-DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300, 1800]
-SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9]
 # Seconds between the warnings about connections turned away, which could be as many as are attempted
 REJECTED_LOG_INTERVAL = 60
-
-Instruments = namedtuple('Instruments', ['duration', 'size', 'active', 'rejected'])
-
-def instruments() -> Instruments:
-    '''
-    The metrics of the server, from the global meter provider as it is now (a no-op without one, which
-    is what a server with no endpoint set gets). The SDK hands back the same instrument for the same name
-    '''
-    meter = metrics.get_meter('hathor')
-    return Instruments(
-        duration=meter.create_histogram('http.server.request.duration', unit='s', description='How long a request took to answer, '
-                                        'the whole body included', explicit_bucket_boundaries_advisory=DURATION_BUCKETS),
-        size=meter.create_histogram('http.server.response.body.size', unit='By', description='Bytes of body sent in answer',
-                                    explicit_bucket_boundaries_advisory=SIZE_BUCKETS),
-        active=meter.create_up_down_counter('http.server.active_requests', unit='{request}', description='Requests being answered'),
-        rejected=meter.create_counter('hathor.server.rejected_connections', unit='{connection}',
-                                      description='Connections answered 503 because --max-connections were in use'))
 
 class RangeNotSatisfiable(Exception):
     '''
@@ -245,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def note(self, span, attributes: dict):
         '''
-        Put attributes on the span, and keep them for the metrics and the log line
+        Put attributes on the span, and keep them for the log line
         '''
         span.set_attributes(attributes)
         self.noted.update(attributes)
@@ -272,23 +250,19 @@ class Handler(BaseHTTPRequestHandler):
     @contextmanager
     def observe(self):
         '''
-        One request: its span, its metrics (how long, how big, how many at once) and its log line, which has the
-        route and never the path, since the token is in it. What happened is what the handler noted on the way
+        One request: its span and its log line, which has the route and never the path, since the token is in it.
+        What happened is what the handler noted on the way. How many, how long and how big are not measured here:
+        they are computed from these spans (the span metrics of the collector or Tempo), which carry the method,
+        route, status and size for it
         '''
         self.noted = {}
         started = time.monotonic()
-        used = instruments()
-        used.active.add(1, {METHOD: self.command})
         try:
             with TRACER.start_as_current_span('hathor.server.request', kind=SpanKind.SERVER, attributes={METHOD: self.command}) as span:
                 yield span
         finally:
-            used.active.add(-1, {METHOD: self.command})
-            elapsed = time.monotonic() - started
-            labels = {METHOD: self.command, ROUTE: self.noted.get(ROUTE, 'unknown'), STATUS: self.noted.get(STATUS, 0)}
-            used.duration.record(elapsed, labels)
-            used.size.record(self.noted.get(SIZE, 0), labels)
-            LOGGER.info('%s %s %s %s bytes %.3fs', self.command, labels[ROUTE], labels[STATUS], self.noted.get(SIZE, 0), elapsed)
+            LOGGER.info('%s %s %s %s bytes %.3fs', self.command, self.noted.get(ROUTE, 'unknown'), self.noted.get(STATUS, 0),
+                        self.noted.get(SIZE, 0), time.monotonic() - started)
 
     def respond(self, status: HTTPStatus, span, outcome: str, headers: dict | None = None):
         '''
@@ -450,9 +424,8 @@ class Server(ThreadingHTTPServer):
 
     def note_rejected(self):
         '''
-        Count a connection turned away, and say so in the log at most once in REJECTED_LOG_INTERVAL seconds
+        Say in the log that a connection was turned away, at most once in REJECTED_LOG_INTERVAL seconds: it has no span
         '''
-        instruments().rejected.add(1)
         now = time.monotonic()
         if now - self.last_warned >= REJECTED_LOG_INTERVAL:
             self.last_warned = now
@@ -507,7 +480,6 @@ def main(bucket, prefix, token, base_path, address, port, chunk_mib, max_connect
     if not token.strip() or '/' in token:
         raise click.BadParameter('must be set and have no slash in it', param_hint='--token')
     telemetry.attach(setup_logger('hathor', console_logging=True))
-    telemetry.setup_metrics()
     site = Site(bucket=bucket, token=token, prefix=prefix, base_path=base_path, config=config_from_env(),
                 chunk_bytes=chunk_mib * 1024 * 1024)
     server = build_server(site, address, port, max_connections)

@@ -4,10 +4,9 @@ import os
 import signal
 import traceback
 
-from opentelemetry import metrics, trace
+from opentelemetry import trace
 from opentelemetry.logs import get_logger_provider, set_logger_provider
-from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_METRICS_EXPORTER, OTEL_TRACES_EXPORTER
-from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER
 from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
@@ -15,14 +14,10 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.logs import LoggerProvider
 from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_ENDPOINT,
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
     OTEL_EXPORTER_OTLP_LOGS_TIMEOUT,
-    OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
-    OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
     OTEL_EXPORTER_OTLP_TIMEOUT,
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
     OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
@@ -50,17 +45,15 @@ EXPORT_TIMEOUT = 3
 ENDPOINT_VARIABLES = {
     'logs': (OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT),
     'traces': (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT),
-    'metrics': (OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT),
 }
-EXPORTER_VARIABLES = {'logs': OTEL_LOGS_EXPORTER, 'traces': OTEL_TRACES_EXPORTER, 'metrics': OTEL_METRICS_EXPORTER}
-TIMEOUT_VARIABLES = {'logs': OTEL_EXPORTER_OTLP_LOGS_TIMEOUT, 'traces': OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
-                     'metrics': OTEL_EXPORTER_OTLP_METRICS_TIMEOUT}
+EXPORTER_VARIABLES = {'logs': OTEL_LOGS_EXPORTER, 'traces': OTEL_TRACES_EXPORTER}
+TIMEOUT_VARIABLES = {'logs': OTEL_EXPORTER_OTLP_LOGS_TIMEOUT, 'traces': OTEL_EXPORTER_OTLP_TRACES_TIMEOUT}
 # The attributes every LogRecord has: anything else on a record was added by whoever logged it
 STANDARD_RECORD_ATTRIBUTES = set(vars(logging.makeLogRecord({}))) | {'message', 'asctime', 'taskName'}
 
 def signal_enabled(kind: str) -> bool:
     '''
-    Whether telemetry of this kind ('logs', 'traces' or 'metrics') is switched on: OTEL_SDK_DISABLED is not
+    Whether telemetry of this kind ('logs' or 'traces') is switched on: OTEL_SDK_DISABLED is not
     true, the signal's exporter is not "none", and an endpoint is set for it
     '''
     if os.environ.get(OTEL_SDK_DISABLED, '').strip().lower() == 'true':
@@ -79,13 +72,6 @@ def _span_exporter():
 
 def _log_exporter():
     return OTLPLogExporter(**_timeout_kwargs('logs'))
-
-def _metric_reader():
-    '''
-    Reads the metrics every OTEL_METRIC_EXPORT_INTERVAL (60 seconds by default) and sends them. Metrics
-    carry bounded labels only, so there is nothing to mask
-    '''
-    return PeriodicExportingMetricReader(OTLPMetricExporter(**_timeout_kwargs('metrics')), export_timeout_millis=EXPORT_TIMEOUT * 1000)
 
 def _mask(value):
     if isinstance(value, str):
@@ -173,20 +159,6 @@ def setup_otlp():
             set_logger_provider(logger_provider)
     except Exception as error: #pylint:disable=broad-exception-caught
         LOGGER.warning(f'Telemetry is set up but could not start, continuing without it: {mask_log_text(str(error))}')
-
-def setup_metrics():
-    '''
-    Set up the metrics export, the same way and under the same variables as setup_otlp does the rest. Not
-    part of it: only a long running process (hathor-server) has metrics to send, and a sync that exported
-    an empty payload every run would be noise. Does nothing without an endpoint, or when a provider is
-    already set, and a problem setting up is a logged warning
-    '''
-    try:
-        if signal_enabled('metrics') and not isinstance(metrics.get_meter_provider(), MeterProvider):
-            resource = get_aggregated_resources([OTELResourceDetector()], Resource({SERVICE_NAME: 'hathor'}))
-            metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[_metric_reader()]))
-    except Exception as error: #pylint:disable=broad-exception-caught
-        LOGGER.warning(f'Metrics are set up but could not start, continuing without them: {mask_log_text(str(error))}')
 
 def attach(logger: logging.Logger):
     '''
