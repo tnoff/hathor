@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.30.0] - 2026-12-22
+
+### Changed
+
+- `hathor-server` now reads a `traceparent` header from the request, so when the ingress traces a request the server's `hathor.server.request` span is a child of the ingress's span and both are in one trace. A request without one, or with one that cannot be read, is a trace of its own as before.
+
 ## [2.29.0] - 2026-12-22
 
 ### Changed
