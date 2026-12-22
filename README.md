@@ -654,6 +654,31 @@ Extract cover art from an audio file:
 $ audio-tool picture-extract <audio-file> <output-file>
 ```
 
+## Bucket Server
+
+`hathor-server` serves a library bucket read only over HTTP, for a reverse proxy (nginx in the Kubernetes
+deployment) to put in front of the internet. It replaces `rclone serve http` there, and it reads with the
+same client hathor writes with, so on Oracle Object Storage it signs with the pod's resource principal
+(`S3_BACKEND=oci`) and no key is stored.
+
+```
+$ hathor-server --bucket hathor_library --port 8334
+```
+
+- `GET` and `HEAD` of one object per path (`/<key>`); every other verb is a 405. A path that ends in `/`
+  is a 404: there are no directory listings.
+- `Range` (one range, `bytes=a-b`, `a-` or `-n`) answers 206, and one past the end 416. `Last-Modified`
+  is sent and there is no `ETag`; `If-Range` only matches the `Last-Modified` value.
+- `Content-Type` comes from the key's extension, then from what the bucket has, then
+  `application/octet-stream`.
+- Nothing is cached: each request is a `HEAD` and then reads of `--chunk-mib` MiB (4 by default), so
+  the bytes held for one connection are that much however large the file, and a feed the sync has just
+  rewritten is what the next request gets. If the object is rewritten while it is being sent the
+  connection is dropped, so the client sees a short body and retries rather than a corrupt file.
+- A bucket that cannot be reached or read is a 502. SIGTERM stops it with exit code 0.
+- Each request is a `hathor.server.request` span (the key is never recorded), and failures are logged
+  at `ERROR` or `WARNING`; the usual `OTEL_*` variables apply.
+
 ## Smoke Test
 
 `hathor-smoke` checks a deployed server from the outside, the way a phone uses it, and exits 1 if

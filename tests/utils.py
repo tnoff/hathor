@@ -152,13 +152,13 @@ class FakeBucket:
         self.objects[name] = data
         self.modified[name] = datetime.now(timezone.utc)
 
-    def get_bytes(self, bucket, name, config=None):
+    def get_bytes(self, bucket, name, config=None, start=None, end=None):
         self.calls.append(('get_bytes', bucket, name, config))
         if name not in self.objects:
             error = ObjectStorageException(f'Error downloading object: {name}')
             error.__cause__ = S3RequestError('GET returned 404 NoSuchKey', status=404, code='NoSuchKey')
             raise error
-        return self.objects[name]
+        return self.objects[name][start or 0:None if end is None else end + 1]
 
     def head_object(self, bucket, name, config=None):
         self.calls.append(('head_object', bucket, name, config))

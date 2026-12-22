@@ -59,6 +59,7 @@ test = [
 hathor = "hathor.cli:main"
 audio-tool = "hathor.audio.cli:main"
 hathor-smoke = "hathor_smoke.cli:cli"
+hathor-server = "hathor.server:main"
 
 [tool.setuptools.dynamic]
 version = {file = "VERSION"}

@@ -1,0 +1,1 @@
+Added `hathor-server`, a small read-only HTTP reader for the library bucket (GET and HEAD, `Range`, `Last-Modified`, no directory listings, reads signed with the pod's resource principal when `S3_BACKEND=oci`), so a deployment no longer needs an `rclone serve http` sidecar to serve the files, feeds and `index.json`. Each request is a `hathor.server.request` span.
