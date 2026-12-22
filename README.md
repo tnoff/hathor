@@ -692,8 +692,12 @@ and is never logged or put on a span.
   with exit code 0.
 - It is a plain HTTP server for a reverse proxy to sit in front of (the Kubernetes ingress), not for the
   open internet by itself.
-- Each request is a `hathor.server.request` span with s3-client's spans under it, and one INFO log line
-  (method, part of the site, status, bytes, seconds; never the path). The usual `OTEL_*` variables apply.
+- Telemetry (the usual `OTEL_*` variables): each request is a `hathor.server.request` span with s3-client's
+  spans under it, one INFO log line (method, part of the site, status, bytes, seconds), and the metrics
+  `http.server.request.duration`, `http.server.response.body.size` and `http.server.active_requests` by method,
+  route and status, plus `hathor.server.rejected_connections`. The attributes are OpenTelemetry's HTTP
+  conventions, `http.route` being the part of the site (`files`, `feeds`, `index`, `page`). None of it ever has
+  the path, since the token is in it. The metrics are set up by `hathor-server` only; the sync sends none.
 
 ## Smoke Test
 

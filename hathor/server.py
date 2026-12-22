@@ -15,7 +15,8 @@ served
 
 Nothing here logs or records a path: the token is in it
 '''
-from contextlib import suppress
+from collections import namedtuple
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from email.utils import formatdate
 from hmac import compare_digest
@@ -31,6 +32,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 import click
+from opentelemetry import metrics
 from opentelemetry.trace import SpanKind, Status, StatusCode
 from s3_client import ObjectStorageException, config_from_env, get_bytes, head_object
 
@@ -75,6 +77,30 @@ FEEDS_PREFIX = f'{HIDDEN}/feeds/'
 NO_STORE = {'Cache-Control': 'no-store'}
 NO_INDEX = {'X-Robots-Tag': 'noindex, nofollow'}
 HEALTH_PATH = '/_health'
+# Attribute names are OpenTelemetry's HTTP semantic conventions where it has one
+METHOD, ROUTE, STATUS, SIZE = 'http.request.method', 'http.route', 'http.response.status_code', 'http.response.body.size'
+# Seconds. The conventions' buckets, then longer ones: a download on a phone takes minutes
+DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300, 1800]
+SIZE_BUCKETS = [1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9]
+# Seconds between the warnings about connections turned away, which could be as many as are attempted
+REJECTED_LOG_INTERVAL = 60
+
+Instruments = namedtuple('Instruments', ['duration', 'size', 'active', 'rejected'])
+
+def instruments() -> Instruments:
+    '''
+    The metrics of the server, from the global meter provider as it is now (a no-op without one, which
+    is what a server with no endpoint set gets). The SDK hands back the same instrument for the same name
+    '''
+    meter = metrics.get_meter('hathor')
+    return Instruments(
+        duration=meter.create_histogram('http.server.request.duration', unit='s', description='How long a request took to answer, '
+                                        'the whole body included', explicit_bucket_boundaries_advisory=DURATION_BUCKETS),
+        size=meter.create_histogram('http.server.response.body.size', unit='By', description='Bytes of body sent in answer',
+                                    explicit_bucket_boundaries_advisory=SIZE_BUCKETS),
+        active=meter.create_up_down_counter('http.server.active_requests', unit='{request}', description='Requests being answered'),
+        rejected=meter.create_counter('hathor.server.rejected_connections', unit='{connection}',
+                                      description='Connections answered 503 because --max-connections were in use'))
 
 class RangeNotSatisfiable(Exception):
     '''
@@ -217,9 +243,9 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.noted = {}
 
-    def note(self, span, **attributes):
+    def note(self, span, attributes: dict):
         '''
-        Put attributes on the span, and keep them for the log line
+        Put attributes on the span, and keep them for the metrics and the log line
         '''
         span.set_attributes(attributes)
         self.noted.update(attributes)
@@ -240,15 +266,29 @@ class Handler(BaseHTTPRequestHandler):
         '''
         405 for a verb that would write
         '''
-        with self.request_span() as span:
+        with self.observe() as span:
             self.respond(HTTPStatus.METHOD_NOT_ALLOWED, span, 'method_not_allowed', headers={'Allow': ALLOWED})
 
-    def request_span(self):
+    @contextmanager
+    def observe(self):
         '''
-        The span of this request, which ends with it
+        One request: its span, its metrics (how long, how big, how many at once) and its log line, which has the
+        route and never the path, since the token is in it. What happened is what the handler noted on the way
         '''
-        return TRACER.start_as_current_span('hathor.server.request', kind=SpanKind.SERVER,
-                                            attributes={'method': self.command}, end_on_exit=True)
+        self.noted = {}
+        started = time.monotonic()
+        used = instruments()
+        used.active.add(1, {METHOD: self.command})
+        try:
+            with TRACER.start_as_current_span('hathor.server.request', kind=SpanKind.SERVER, attributes={METHOD: self.command}) as span:
+                yield span
+        finally:
+            used.active.add(-1, {METHOD: self.command})
+            elapsed = time.monotonic() - started
+            labels = {METHOD: self.command, ROUTE: self.noted.get(ROUTE, 'unknown'), STATUS: self.noted.get(STATUS, 0)}
+            used.duration.record(elapsed, labels)
+            used.size.record(self.noted.get(SIZE, 0), labels)
+            LOGGER.info('%s %s %s %s bytes %.3fs', self.command, labels[ROUTE], labels[STATUS], self.noted.get(SIZE, 0), elapsed)
 
     def respond(self, status: HTTPStatus, span, outcome: str, headers: dict | None = None):
         '''
@@ -259,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.send_header('Content-Length', '0')
         self.end_headers()
-        self.note(span, status=int(status), outcome=outcome)
+        self.note(span, {STATUS: int(status), 'outcome': outcome})
 
     def serve(self, send_body: bool):
         '''
@@ -267,24 +307,19 @@ class Handler(BaseHTTPRequestHandler):
         '''
         route = route_for(self.site, self.path)
         if route is not None and route.name == 'health':
-            # The probes: no span and no log line, every few seconds
+            # The probes: no span, metric or log line, every few seconds
             self.send_bytes(b'ok\n', 'text/plain', {}, send_body)
             return
-        started = time.monotonic()
-        with self.request_span() as span:
-            self.noted = {}
-            self.note(span, route=route.name if route else 'unknown')
+        with self.observe() as span:
+            self.note(span, {ROUTE: route.name if route else 'unknown'})
             if route is None:
                 self.respond(HTTPStatus.NOT_FOUND, span, 'not_found')
             elif route.name == 'page':
                 body = page()
                 self.send_bytes(body, 'text/html; charset=utf-8', {**NO_STORE, **NO_INDEX}, send_body)
-                self.note(span, status=200, outcome='ok', ranged=False, bytes=len(body) if send_body else 0)
+                self.note(span, {STATUS: 200, 'outcome': 'ok', 'ranged': False, SIZE: len(body) if send_body else 0})
             else:
                 self.serve_object(span, route, send_body)
-            # The route, never the path: the token is in it
-            LOGGER.info('%s %s %s %s bytes %.3fs', self.command, route.name if route else 'unknown',
-                        self.noted.get('status'), self.noted.get('bytes', 0), time.monotonic() - started)
 
     def send_bytes(self, body: bytes, content_type: str, headers: dict, send_body: bool):
         '''
@@ -347,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
         for header, value in {**NO_INDEX, **(NO_STORE if route.name in ('index', 'feeds') else {})}.items():
             self.send_header(header, value)
         self.end_headers()
-        self.note(span, status=206 if selected else 200, ranged=bool(selected), bytes=0, outcome='ok')
+        self.note(span, {STATUS: 206 if selected else 200, 'ranged': bool(selected), SIZE: 0, 'outcome': 'ok'})
         if not send_body or not length:
             return
         sent = 0
@@ -363,12 +398,12 @@ class Handler(BaseHTTPRequestHandler):
         except (ObjectStorageException, OSError) as error:
             # The status is sent already. Drop the connection so the client sees a short body, not a good one
             self.close_connection = True
-            self.note(span, outcome='aborted')
+            self.note(span, {'outcome': 'aborted'})
             span.set_status(Status(StatusCode.ERROR, type(error).__name__))
             span.record_exception(error)
             LOGGER.warning('Gave up after %s of %s bytes of a %s: %s', sent, length, route.name, error)
         finally:
-            self.note(span, bytes=sent)
+            self.note(span, {SIZE: sent})
 
     def store_failed(self, span, error: ObjectStorageException):
         '''
@@ -397,6 +432,7 @@ class Server(ThreadingHTTPServer):
         super().__init__(address, handler)
         self.max_connections = max_connections
         self.active = 0
+        self.last_warned = -REJECTED_LOG_INTERVAL
         self.lock = threading.Lock()
 
     def process_request(self, request, client_address):
@@ -405,11 +441,22 @@ class Server(ThreadingHTTPServer):
             if not full:
                 self.active += 1
         if full:
+            self.note_rejected()
             with suppress(OSError):
                 request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
             self.shutdown_request(request)
             return
         super().process_request(request, client_address)
+
+    def note_rejected(self):
+        '''
+        Count a connection turned away, and say so in the log at most once in REJECTED_LOG_INTERVAL seconds
+        '''
+        instruments().rejected.add(1)
+        now = time.monotonic()
+        if now - self.last_warned >= REJECTED_LOG_INTERVAL:
+            self.last_warned = now
+            LOGGER.warning('Turning connections away with a 503: all %s are in use', self.max_connections)
 
     def process_request_thread(self, request, client_address):
         try:
@@ -460,6 +507,7 @@ def main(bucket, prefix, token, base_path, address, port, chunk_mib, max_connect
     if not token.strip() or '/' in token:
         raise click.BadParameter('must be set and have no slash in it', param_hint='--token')
     telemetry.attach(setup_logger('hathor', console_logging=True))
+    telemetry.setup_metrics()
     site = Site(bucket=bucket, token=token, prefix=prefix, base_path=base_path, config=config_from_env(),
                 chunk_bytes=chunk_mib * 1024 * 1024)
     server = build_server(site, address, port, max_connections)

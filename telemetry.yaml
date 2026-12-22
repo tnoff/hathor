@@ -27,7 +27,92 @@ logs:
     fields: {}
     levels:
     - WARNING
-metrics: {}
+metrics:
+  hathor.server.rejected_connections:
+    description: Connections answered 503 because --max-connections were in use
+    labels: {}
+    type: counter
+    unit: '{connection}'
+  http.server.active_requests:
+    description: Requests being answered
+    labels:
+      http.request.method:
+        values:
+        - CONNECT
+        - DELETE
+        - GET
+        - HEAD
+        - OPTIONS
+        - PATCH
+        - POST
+        - PUT
+        - TRACE
+    type: updowncounter
+    unit: '{request}'
+  http.server.request.duration:
+    description: How long a request took to answer, the whole body included
+    labels:
+      http.request.method:
+        values:
+        - CONNECT
+        - DELETE
+        - GET
+        - HEAD
+        - OPTIONS
+        - PATCH
+        - POST
+        - PUT
+        - TRACE
+      http.response.status_code:
+        values:
+        - '0'
+        - '200'
+        - '206'
+        - '404'
+        - '405'
+        - '416'
+        - '502'
+      http.route:
+        values:
+        - feeds
+        - files
+        - index
+        - page
+        - unknown
+    type: histogram
+    unit: s
+  http.server.response.body.size:
+    description: Bytes of body sent in answer
+    labels:
+      http.request.method:
+        values:
+        - CONNECT
+        - DELETE
+        - GET
+        - HEAD
+        - OPTIONS
+        - PATCH
+        - POST
+        - PUT
+        - TRACE
+      http.response.status_code:
+        values:
+        - '0'
+        - '200'
+        - '206'
+        - '404'
+        - '405'
+        - '416'
+        - '502'
+      http.route:
+        values:
+        - feeds
+        - files
+        - index
+        - page
+        - unknown
+    type: histogram
+    unit: By
 service: hathor-sync
 spans:
   hathor.archive.download:
@@ -311,9 +396,7 @@ spans:
     kind: internal
   hathor.server.request:
     attributes:
-      bytes:
-        unbounded: bytes of one object sent; span attribute only, never a metric label
-      method:
+      http.request.method:
         values:
         - CONNECT
         - DELETE
@@ -324,6 +407,23 @@ spans:
         - POST
         - PUT
         - TRACE
+      http.response.body.size:
+        unbounded: bytes of one object sent; span attribute only, never a metric label
+      http.response.status_code:
+        values:
+        - '200'
+        - '206'
+        - '404'
+        - '405'
+        - '416'
+        - '502'
+      http.route:
+        values:
+        - feeds
+        - files
+        - index
+        - page
+        - unknown
       outcome:
         values:
         - aborted
@@ -336,26 +436,12 @@ spans:
         values:
         - 'False'
         - 'True'
-      route:
-        values:
-        - feeds
-        - files
-        - index
-        - page
-        - unknown
-      status:
-        values:
-        - '200'
-        - '206'
-        - '404'
-        - '405'
-        - '416'
-        - '502'
-    description: One HTTP request to hathor-server, the podcast site; outcome says
-      how it ended (ok, not_found, method_not_allowed, range_not_satisfiable, store_error,
-      or aborted when a read failed after the headers went out) and route which part
-      of the site it was for. The path is never recorded, since the token is in it.
-      The health probe is not a span
+    description: One HTTP request to hathor-server, the podcast site, with the HTTP
+      semantic convention attributes (http.route is which part of the site, not the
+      path); outcome says how it ended (ok, not_found, method_not_allowed, range_not_satisfiable,
+      store_error, or aborted when a read failed after the headers went out). The
+      path is never recorded, since the token is in it. The health probe is not a
+      span
     kind: server
   hathor.storage.put:
     attributes:

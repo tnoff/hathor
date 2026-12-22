@@ -12,16 +12,19 @@ import time
 from uuid import uuid4
 
 from click.testing import CliRunner
-from opentelemetry import trace
+from opentelemetry import metrics as otel_metrics, trace
 from opentelemetry.logs import get_logger_provider
-from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_TRACES_EXPORTER
+from opentelemetry.environment_variables import OTEL_LOGS_EXPORTER, OTEL_METRICS_EXPORTER, OTEL_TRACES_EXPORTER
 from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.environment_variables import (
     OTEL_EXPORTER_OTLP_ENDPOINT,
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
+    OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
     OTEL_EXPORTER_OTLP_TIMEOUT,
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
     OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
@@ -381,6 +384,38 @@ def test_sql_gets_a_span_on_the_installed_sqlalchemy(exporters):
     flush()
     assert any('SELECT 1 AS answer' in str(dict(finished.attributes)) for finished in spans.get_finished_spans())
     assert 'SECRETKEY' not in everything_exported(spans, logs)
+
+# ------------------------------------------------------------------ metrics, which only the server asks for
+
+@pytest.mark.parametrize('environment, metrics_on', [
+    ({OTEL_EXPORTER_OTLP_ENDPOINT: 'http://c:4318'}, True),
+    ({OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'http://c:4318/v1/metrics'}, True),
+    ({OTEL_EXPORTER_OTLP_ENDPOINT: 'http://c:4318', OTEL_METRICS_EXPORTER: 'none'}, False),
+    ({OTEL_EXPORTER_OTLP_ENDPOINT: 'http://c:4318', OTEL_SDK_DISABLED: 'true'}, False),
+    ({}, False),
+])
+def test_metrics_are_set_up_by_their_own_call_and_the_environment(monkeypatch, environment, metrics_on):
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    assert telemetry.signal_enabled('metrics') is metrics_on
+    telemetry.setup_otlp()
+    assert not isinstance(otel_metrics.get_meter_provider(), MeterProvider)      # setup_otlp leaves metrics to the server
+    telemetry.setup_metrics()
+    assert isinstance(otel_metrics.get_meter_provider(), MeterProvider) is metrics_on
+    telemetry.setup_metrics()                                                    # a second call keeps the first provider
+
+def test_metrics_are_sent_over_otlp_every_interval():
+    reader = telemetry._metric_reader() #pylint:disable=protected-access
+    assert isinstance(reader, PeriodicExportingMetricReader)
+    reader.shutdown()
+
+def test_metrics_failing_to_set_up_is_a_warning(mocker, monkeypatch, caplog):
+    monkeypatch.setenv(OTEL_EXPORTER_OTLP_ENDPOINT, 'http://collector.invalid:4318')
+    mocker.patch.object(telemetry, '_metric_reader', side_effect=RuntimeError('no go https://c.invalid/?k=SECRETKEY'))
+    with caplog.at_level(logging.WARNING):
+        telemetry.setup_metrics()
+    assert 'could not start' in caplog.text and 'SECRETKEY' not in caplog.text
+    assert not isinstance(otel_metrics.get_meter_provider(), MeterProvider)
 
 # ------------------------------------------------------------------ never in the way
 

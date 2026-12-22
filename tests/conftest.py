@@ -1,5 +1,6 @@
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_ENDPOINT
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 
@@ -31,6 +32,15 @@ def clean_environment_fixture(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     yield
     reset_otel()
+
+@pytest.fixture(name='metric_reader')
+def metric_reader_fixture(monkeypatch):
+    '''The reader telemetry uses for metrics when it is set up with an endpoint, in memory instead of exporting'''
+    reader = InMemoryMetricReader()
+    monkeypatch.setattr(telemetry, '_metric_reader', lambda: reader)
+    monkeypatch.setenv(OTEL_EXPORTER_OTLP_ENDPOINT, 'http://collector.invalid:4318')
+    telemetry.setup_metrics()
+    return reader
 
 @pytest.fixture(name='exporters')
 def exporters_fixture(monkeypatch):
