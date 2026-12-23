@@ -5,6 +5,13 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.31.0] - 2026-12-23
+
+### Changed
+
+- The Hathor Sync dashboard and a new Hathor Server dashboard, with span-success, spans-absent and latency alerts for the podcast site and a span-success alert for the sync, now live in this repo's `observability/` folder and are applied to Grafana from here. `telemetry.yaml` now lists which of the two services (`hathor-server`, `hathor-sync`) emits each span. Nothing about the images or their behavior changed.
+- `hathor-smoke` now sends the user agent `tnoff-smoke/hathor` on every request, so the monitoring pipeline can tell its probes apart from podcast apps in traces. The checks themselves are unchanged.
+
 ## [2.30.1] - 2026-12-23
 
 ### Changed
