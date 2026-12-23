@@ -384,6 +384,9 @@ spans:
         values:
         - 'False'
         - 'True'
+      user_agent.original:
+        unbounded: the client's User-Agent, cut to 256 characters; span attribute
+          only, never a metric label. The collector tags a tnoff-smoke/ one traffic=smoke
     description: One HTTP request to hathor-server, the podcast site, with the HTTP
       semantic convention attributes (http.route is which part of the site, not the
       path); outcome says how it ended (ok, not_found, method_not_allowed, range_not_satisfiable,

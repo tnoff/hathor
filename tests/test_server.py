@@ -295,6 +295,16 @@ def test_a_traceparent_from_the_ingress_is_the_parent_of_the_request_span(librar
     assert format(joined.context.trace_id, '032x') == trace_id and format(joined.parent.span_id, '016x') == parent_id
     assert alone.parent is None and alone.context.trace_id != joined.context.trace_id       # a bad header is ignored, not an error
 
+def test_the_user_agent_is_on_the_span_and_not_in_the_log(library, exporters, caplog):
+    spans, _ = exporters
+    with caplog.at_level('INFO', logger='hathor'):
+        library.ask('GET', f'{BASE}/index.json', {'User-Agent': 'tnoff-smoke/hathor'})
+        library.ask('GET', f'{BASE}/index.json', {'User-Agent': 'x' * 1000})
+    smoke, long = request_spans(spans, 2)
+    assert smoke.attributes['user_agent.original'] == 'tnoff-smoke/hathor'
+    assert len(long.attributes['user_agent.original']) == 256
+    assert 'tnoff-smoke' not in caplog.text
+
 def test_a_failed_request_is_an_error_span_and_a_log(library, exporters, monkeypatch):
     spans, logs = exporters
     def refuse(*_args, **_kwargs):
