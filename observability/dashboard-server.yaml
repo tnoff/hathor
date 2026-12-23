@@ -1,0 +1,13 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hathor-server
+spec:
+  uid: hathor-server
+  folderRef: hathor
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: hathor-server-dashboard
+    key: hathor-server.json

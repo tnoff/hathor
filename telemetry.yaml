@@ -28,7 +28,39 @@ logs:
     levels:
     - WARNING
 metrics: {}
-service: hathor-sync
+services:
+  hathor-server:
+    spans:
+    - hathor.server.request
+  hathor-sync:
+    logs:
+    - Hathor
+    - hathor
+    - hathor.telemetry
+    spans:
+    - hathor.archive.download
+    - hathor.artwork.load
+    - hathor.broadcast.update
+    - hathor.cli.episode.delete
+    - hathor.cli.episode.download
+    - hathor.cli.episode.index
+    - hathor.cli.episode.sync
+    - hathor.cli.podcast.delete
+    - hathor.cli.podcast.relocate
+    - hathor.cli.podcast.sync
+    - hathor.cli.storage.orphans
+    - hathor.database.close
+    - hathor.database.open
+    - hathor.episode.cleanup
+    - hathor.episode.download
+    - hathor.feed.fetch
+    - hathor.lease.acquire
+    - hathor.plugin.run
+    - hathor.podcast.sync
+    - hathor.s3.delete_tree
+    - hathor.s3.move
+    - hathor.storage.put
+    - hathor.tag.update
 spans:
   hathor.archive.download:
     attributes:

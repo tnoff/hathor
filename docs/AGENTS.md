@@ -85,8 +85,24 @@ Shared `render_output(data, as_json)` used by both CLIs. Every command result fl
 - **Renovate**: `opentelemetry-*` is one group in `renovate.json` (the sdk, exporter and instrumentation packages pin each other, so a partial bump does not resolve).
 - `exit_on_sigterm()` (installed by the CLI when traces are on) turns SIGTERM into `SystemExit` so the run unwinds, ending its open spans, and exits normally, which is when the SDK sends what is queued. `SystemExit` is not an `Exception`, so those spans are not marked as errors.
 - Tests (`tests/test_telemetry.py`) call `setup_otlp()` with the in-memory exporters substituted for `_span_exporter` / `_log_exporter`; OpenTelemetry only lets a provider be set once, so `reset_otel()` there puts the globals back between tests. `requests_mock` replaces `Session.send` and bypasses the instrumentation, so the `requests` tests use a local HTTP server.
-- **Span names** are all dotted `hathor.<resource>.<action>`, never `snake_case`: a whole CLI command is `hathor.cli.<resource>.<action>` (`hathor.cli.podcast.sync`, `hathor.cli.episode.sync`, `hathor.cli.episode.download`), one item inside it is `hathor.podcast.sync` or `hathor.episode.download`, and the steps below are `hathor.broadcast.update` (listing a feed), `hathor.archive.download`, `hathor.tag.update`, `hathor.storage.put` and `hathor.episode.cleanup`. The dashboards and the Hathor Telemetry Missing alert in docker-apps query `hathor.cli.podcast.sync`, so rename in both places.
+- **Span names** are all dotted `hathor.<resource>.<action>`, never `snake_case`: a whole CLI command is `hathor.cli.<resource>.<action>` (`hathor.cli.podcast.sync`, `hathor.cli.episode.sync`, `hathor.cli.episode.download`), one item inside it is `hathor.podcast.sync` or `hathor.episode.download`, and the steps below are `hathor.broadcast.update` (listing a feed), `hathor.archive.download`, `hathor.tag.update`, `hathor.storage.put` and `hathor.episode.cleanup`. The dashboards in `observability/` and the Hathor Telemetry Missing alert in docker-apps query `hathor.cli.podcast.sync`, so rename in both places.
 - **The spans and the log shape are a contract**: `telemetry.yaml` documents every `hathor.*` span (attributes, and which are unbounded) and the `hathor` logger, rendered to [TELEMETRY.md](TELEMETRY.md). The `otel-contract` pytest plugin fails the suite when what the tests emit differs from it, so a new span, attribute or logger needs an entry: run `pytest tests/ --telemetry-update`, fill in any `TODO` description, commit both files. The plugin is configured in `tox.ini` (`addopts`): `--telemetry-log-source=otel` documents what reaches the OTLP log SDK, after the masking filter has stripped a record's fields, and `--telemetry-no-global-provider` stops it installing the global providers `test_telemetry.py` asserts are unset. The `requests` and `sqlalchemy` instrumentation's spans and the tests' own tracers are left out with `ignore.scopes`. Hathor sets up no metrics.
+
+### Observability
+
+`telemetry.yaml` describes two services from one manifest (`services:`): `hathor-server`, the podcast site, owns
+`hathor.server.request`, and `hathor-sync`, the hourly CronJob, owns every other span and the loggers. `--telemetry-update`
+keeps that map; a new span needs adding to one of the two lists by hand.
+
+`observability/` is what Flux applies to Grafana (a folder, two dashboards, Hathor Sync and Hathor Server, and two alert rule
+groups): the Grafana Operator turns it into resources in the `monitoring` namespace. The server dashboard and the server
+rules (span success, spans absent, latency) were printed by `observability-lint generate-dashboard --kind web` and
+`generate-rules`; the sync dashboard is the old Hathor dashboard moved over. They are edited like any file: nothing
+regenerates them. CI runs `observability-lint check .` against `telemetry.yaml` and a `kubectl kustomize` render when
+`observability/` or `telemetry.yaml` changes. What stays in `tnoff/docker-apps`, on purpose: every alert that reads
+kube-state metrics (Hathor Sync Stale, Running Long, Suspended, Hathor Smoke Stale, Kubernetes Job Failed) and Hathor
+Telemetry Missing, which needs both a successful Job and no spans; that data is the cluster's, not the app's. The
+"Since last successful sync" panel went the same way and lives on the CronJob Freshness dashboard.
 
 ### Sync failure handling
 

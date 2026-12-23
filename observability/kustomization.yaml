@@ -1,0 +1,33 @@
+# What Flux applies from this repo (see tnoff/docker-apps#2341). The Grafana Operator turns these resources into a
+# folder, two dashboards (the hourly sync and the podcast site) and two alert rule groups in the Grafana in the
+# monitoring namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+configurations:
+  - nameref.yaml
+labels:
+  - pairs:
+      tnoff.dev/repo: hathor
+      tnoff.dev/service: hathor
+    includeSelectors: false
+resources:
+  - folder.yaml
+  - dashboard-sync.yaml
+  - dashboard-server.yaml
+  - alerts/hathor-sync.yaml
+  - alerts/hathor-server.yaml
+configMapGenerator:
+  - name: hathor-sync-dashboard
+    options:
+      labels:
+        # Without this label the operator does not notice a ConfigMap change.
+        app.kubernetes.io/managed-by: grafana-operator
+    files:
+      - hathor-sync.json=dashboards/hathor-sync.json
+  - name: hathor-server-dashboard
+    options:
+      labels:
+        app.kubernetes.io/managed-by: grafana-operator
+    files:
+      - hathor-server.json=dashboards/hathor-server.json
