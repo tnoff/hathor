@@ -1,0 +1,11 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaFolder
+metadata:
+  name: hathor
+spec:
+  # Set explicitly: an empty uid lets the operator adopt an existing folder with the same name.
+  uid: hathor
+  title: Hathor
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana

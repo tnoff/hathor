@@ -1,0 +1,12 @@
+# Read by observability-lint (tnoff/observability-lint). The collector in tnoff/docker-apps turns spans into
+# traces_span_metrics_* series; this repo declares that so the lint checks the rules and panels here against it.
+# http_status_code and http_route are span-metrics dimensions the collector is configured with.
+span_metrics:
+  enabled: true
+  extra_labels: [http_status_code]
+# The Edge row on the Hathor Server dashboard reads what ingress-nginx saw for the site. Those spans belong to the
+# ingress, so no manifest here declares them: the collector (tnoff/docker-apps monitoring/collector/config.yaml) names
+# each ingress server span `ingress <app>` from the request's host and path, and `ingress hathor` is every request
+# under tyler-north.com/hathor. Declared here so the lint checks the name instead of skipping it.
+external_spans:
+  ingress-nginx: ["ingress hathor"]
