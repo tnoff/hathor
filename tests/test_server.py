@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 from http.client import HTTPConnection
 import logging
 import signal
+import socket
+import struct
 import threading
 import time
 
@@ -321,6 +323,28 @@ def test_an_aborted_read_is_an_error_span(library, exporters, monkeypatch):
     span, = request_spans(spans, 1)
     assert span.status.status_code == StatusCode.ERROR
     assert dict(span.attributes) == {'http.request.method': 'GET', 'http.route': 'files', 'http.response.status_code': 200, 'ranged': False, 'http.response.body.size': 4096, 'outcome': 'aborted'}
+
+def test_a_client_that_hangs_up_is_not_an_error_span(library, exporters, monkeypatch):
+    spans, _ = exporters
+    real = library.fake.get_bytes
+    hung_up = threading.Event()
+    def wait_for_the_hang_up(bucket, name, config=None, start=None, end=None):
+        if start:
+            assert hung_up.wait(5)
+        return real(bucket, name, config, start, end)
+    monkeypatch.setattr(server, 'get_bytes', wait_for_the_hang_up)
+    connection = HTTPConnection('127.0.0.1', library.http.server_port, timeout=5)
+    connection.request('GET', f'{BASE}/files/show/one.mp3')
+    connection.getresponse()
+    connection.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))      # close with a reset
+    connection.close()
+    hung_up.set()
+    span, = request_spans(spans, 1)
+    assert span.status.status_code == StatusCode.UNSET
+    attributes = dict(span.attributes)
+    assert attributes.pop('http.response.body.size') in (0, 4096)
+    assert attributes == {'http.request.method': 'GET', 'http.route': 'files', 'http.response.status_code': 200, 'ranged': False, 'outcome': 'client_closed'}
+    assert not span.events
 
 def test_main_serves_until_sigterm(bucket, monkeypatch):
     monkeypatch.setattr(server, 'head_object', bucket.head_object)
