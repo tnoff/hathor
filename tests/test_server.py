@@ -356,6 +356,28 @@ def test_a_client_that_hangs_up_is_not_an_error_span(library, exporters, monkeyp
     assert attributes == {'http.request.method': 'GET', 'http.route': 'files', 'http.response.status_code': 200, 'ranged': False, 'outcome': 'client_closed'}
     assert not span.events
 
+def test_a_client_that_stops_reading_is_a_timeout_not_an_error_span(library, exporters, caplog, monkeypatch):
+    spans, _ = exporters
+    monkeypatch.setattr(server.Handler, 'timeout', 0.3)
+    library.fake.objects['big.bin'] = bytes(16 * 1024 * 1024)
+    library.fake.modified['big.bin'] = MODIFIED
+    caplog.set_level(logging.INFO, logger='hathor')
+    client = socket.socket()
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)         # a small window, so the server's writes fill up
+    client.connect(('127.0.0.1', library.http.server_port))
+    try:
+        client.sendall(f'GET {BASE}/files/big.bin HTTP/1.1\r\nHost: x\r\n\r\n'.encode())      # and never read the answer
+        span, = request_spans(spans, 1)
+    finally:
+        client.close()
+    assert span.status.status_code == StatusCode.UNSET
+    attributes = dict(span.attributes)
+    assert 0 <= attributes.pop('http.response.body.size') < 16 * 1024 * 1024
+    assert attributes == {'http.request.method': 'GET', 'http.route': 'files', 'http.response.status_code': 200, 'ranged': False, 'outcome': 'client_timeout'}
+    assert not span.events
+    assert any(record.levelno == logging.INFO and record.getMessage().startswith('The client took no bytes for 0.3 seconds')
+               for record in caplog.records)
+
 def test_main_serves_until_sigterm(bucket, monkeypatch):
     monkeypatch.setattr(server, 'head_object', bucket.head_object)
     created = []

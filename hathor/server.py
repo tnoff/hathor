@@ -382,11 +382,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     self.wfile.write(chunk)
                 except OSError as error:
-                    # The client went away (a podcast app opening a download and dropping it is routine), which is
-                    # not a fault of the server's: the span stays unset so the error-rate alert does not count it
-                    self.close_connection = True
-                    self.note(span, {'outcome': 'client_closed'})
-                    LOGGER.info('The client closed after %s of %s bytes of a %s: %s', sent, length, route.name, type(error).__name__)
+                    self.client_gone(span, error, f'{sent} of {length} bytes of a {route.name}')
                     return
                 sent += len(chunk)
         except (ObjectStorageException, OSError) as error:
@@ -398,6 +394,20 @@ class Handler(BaseHTTPRequestHandler):
             LOGGER.warning('Gave up after %s of %s bytes of a %s: %s', sent, length, route.name, error)
         finally:
             self.note(span, {SIZE: sent})
+
+    def client_gone(self, span, error: OSError, progress: str):
+        '''
+        The client went away (a podcast app opening a download and dropping it is routine), or took no bytes for
+        `timeout` seconds (a browser that does not read an image it asked for); `progress` says how far the body got.
+        Neither is a fault of the server's: the span stays unset so the error-rate alert does not count it
+        '''
+        self.close_connection = True
+        if isinstance(error, TimeoutError):
+            self.note(span, {'outcome': 'client_timeout'})
+            LOGGER.info('The client took no bytes for %s seconds, after %s', self.timeout, progress)
+        else:
+            self.note(span, {'outcome': 'client_closed'})
+            LOGGER.info('The client closed after %s: %s', progress, type(error).__name__)
 
     def store_failed(self, span, error: ObjectStorageException):
         '''

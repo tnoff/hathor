@@ -375,6 +375,7 @@ spans:
         values:
         - aborted
         - client_closed
+        - client_timeout
         - method_not_allowed
         - not_found
         - ok
@@ -391,8 +392,9 @@ spans:
       semantic convention attributes (http.route is which part of the site, not the
       path); outcome says how it ended (ok, not_found, method_not_allowed, range_not_satisfiable,
       store_error, aborted when a read from the store failed after the headers went
-      out, or client_closed when the client hung up part way, which is not an error).
-      The path is never recorded, since the token is in it. The health probe is not a
+      out, client_closed when the client hung up part way, or client_timeout when it
+      took no bytes for 60 seconds, neither of which is an error). The path is never
+      recorded, since the token is in it. The health probe is not a
       span
     kind: server
   hathor.storage.put:

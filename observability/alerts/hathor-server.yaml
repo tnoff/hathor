@@ -9,9 +9,12 @@
 # and public smoke tests, which are traced like any request, so an hour of silence means it is not serving or its
 # telemetry is not arriving, which the success rule cannot see (the health probe is not a span).
 #
-# hathor-server-span-latency fires when the p95 duration of the site's requests is over 2s for 30 minutes. It answers in
-# about 300ms at p95, and files are streamed, so 2s is a slow store, not a big file. It stays quiet under 10 requests
-# in the window, and unless at least 5 of them were over 2s, so a few slow requests after a deploy do not decide p95.
+# hathor-server-span-latency fires when the p95 duration of the site's reads from the object store (the s3_client head_object
+# and get_bytes spans, 4 MiB at most each) is over 2s for 30 minutes. It answers in about 175 to 550ms at p95. It does NOT read
+# the request span: that one runs until the client has taken the last byte, and the ingress does not buffer
+# (proxy-buffering: off), so a browser that stops reading an image holds it open for the 60s CLIENT_TIMEOUT (2026-12-23: a
+# page load of cover images took 12 to 60s each while the store answered in 90 to 300ms). It stays quiet under 10 reads in the
+# window, and unless at least 5 of them were over 2s, so a few slow reads after a deploy do not decide p95.
 #
 # The uids are new on purpose (<repo>-<service>-<name>).
 apiVersion: grafana.integreatly.org/v1beta1
@@ -137,7 +140,7 @@ spec:
               params: []
             type: query
     - uid: hathor-server-span-latency
-      title: Hathor Server Latency High
+      title: Hathor Server Object Store Slow
       condition: C
       for: 0s
       noDataState: OK
@@ -145,11 +148,12 @@ spec:
       notificationSettings:
         receiver: Discord
       annotations:
-        summary: Hathor Server is slow
-        description: 'The p95 duration of Hathor Server''s hathor.server.request spans was over 2s for the last 30m (the collector''s
-          duration buckets stop at 15s, so this is the slowest it can read). Check the duration panels on its dashboard, then
-          slow spans in Tempo: {resource.service.name="hathor-server" && duration > 2s}. It stays quiet under 10 calls in the
-          window, and unless at least 5 of them were over the threshold.'
+        summary: Hathor Server's object store reads are slow
+        description: 'The p95 duration of Hathor Server''s reads from the object store (s3_client head_object and get_bytes spans)
+          was over 2s for the last 30m (the collector''s duration buckets stop at 15s, so this is the slowest it can read). This
+          is the store, not the clients: a request span includes the time the client takes to download, so a slow browser
+          does not fire it. Slow reads in Tempo: {resource.service.name="hathor-server" && name=~"s3_client.*" && duration > 2s}.
+          It stays quiet under 10 reads in the window, and unless at least 5 of them were over the threshold.'
       data:
       - refId: A
         datasourceUid: mimir
@@ -165,11 +169,11 @@ spec:
           instant: true
           range: false
           expr: histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{service_name="hathor-server",
-            span_name="hathor.server.request"}[30m]))) and (sum(increase(traces_span_metrics_duration_count{service_name="hathor-server",
-            span_name="hathor.server.request"}[30m])) >= 10)
+            span_name=~"s3_client.(head_object|get_bytes)"}[30m]))) and (sum(increase(traces_span_metrics_duration_count{service_name="hathor-server",
+            span_name=~"s3_client.(head_object|get_bytes)"}[30m])) >= 10)
             and (sum(increase(traces_span_metrics_duration_count{service_name="hathor-server",
-            span_name="hathor.server.request"}[30m])) - sum(increase(traces_span_metrics_duration_bucket{service_name="hathor-server",
-            span_name="hathor.server.request", le="2000"}[30m])) >= 5)
+            span_name=~"s3_client.(head_object|get_bytes)"}[30m])) - sum(increase(traces_span_metrics_duration_bucket{service_name="hathor-server",
+            span_name=~"s3_client.(head_object|get_bytes)", le="2000"}[30m])) >= 5)
       - refId: C
         datasourceUid: __expr__
         relativeTimeRange:
