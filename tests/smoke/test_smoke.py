@@ -117,6 +117,14 @@ def test_a_podcast_name_that_needs_encoding_still_resolves(site):
     assert failures(run()) == {}
 
 @pytest.mark.usefixtures('site')
+def test_every_request_says_it_is_a_smoke_test(requests_mock):
+    '''The collector tags spans from this user agent traffic=smoke; requests' default one is shared with bots'''
+    assert failures(run()) == {}
+    assert requests_mock.request_history
+    assert {request.headers['User-Agent'] for request in requests_mock.request_history} == {'tnoff-smoke/hathor'}
+
+
+@pytest.mark.usefixtures('site')
 def test_the_smallest_episode_is_the_one_fetched(requests_mock):
     run()
     ranged = [request for request in requests_mock.request_history if request.headers.get('Range')]
