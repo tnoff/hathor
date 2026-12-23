@@ -5,6 +5,13 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.32.1] - 2026-12-23
+
+### Changed
+
+- `hathor-server` now ends a download with `outcome` `client_timeout`, not `client_closed`, when the client took no bytes for 60 seconds, and logs "The client took no bytes for 60 seconds" instead of "The client closed". A browser that stops reading an image it asked for used to be reported as a client that hung up. It is still not an error, and the span stays unset.
+- The Hathor Server Latency High alert is now Hathor Server Object Store Slow: it reads the p95 of the `s3_client` `head_object` and `get_bytes` spans instead of the `hathor.server.request` span. A request span runs until the client has taken the last byte and the ingress does not buffer, so a browser that stalled on cover images (12 to 60 seconds each, 2026-12-23, with the store answering in under 300ms) fired the alert though the server and the store were fine. The rule keeps its uid, 2s threshold and its minimum of 10 reads and 5 slow ones.
+
 ## [2.32.0] - 2026-12-23
 
 ### Changed

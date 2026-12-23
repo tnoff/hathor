@@ -1,1 +1,0 @@
-`hathor-server` now ends a download with `outcome` `client_timeout`, not `client_closed`, when the client took no bytes for 60 seconds, and logs "The client took no bytes for 60 seconds" instead of "The client closed". A browser that stops reading an image it asked for used to be reported as a client that hung up. It is still not an error, and the span stays unset.
