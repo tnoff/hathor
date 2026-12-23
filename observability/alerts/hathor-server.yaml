@@ -11,7 +11,7 @@
 #
 # hathor-server-span-latency fires when the p95 duration of the site's requests is over 2s for 30 minutes. It answers in
 # about 300ms at p95, and files are streamed, so 2s is a slow store, not a big file. It stays quiet under 10 requests
-# in the window.
+# in the window, and unless at least 5 of them were over 2s, so a few slow requests after a deploy do not decide p95.
 #
 # The uids are new on purpose (<repo>-<service>-<name>).
 apiVersion: grafana.integreatly.org/v1beta1
@@ -149,7 +149,7 @@ spec:
         description: 'The p95 duration of Hathor Server''s hathor.server.request spans was over 2s for the last 30m (the collector''s
           duration buckets stop at 15s, so this is the slowest it can read). Check the duration panels on its dashboard, then
           slow spans in Tempo: {resource.service.name="hathor-server" && duration > 2s}. It stays quiet under 10 calls in the
-          window.'
+          window, and unless at least 5 of them were over the threshold.'
       data:
       - refId: A
         datasourceUid: mimir
@@ -167,6 +167,9 @@ spec:
           expr: histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{service_name="hathor-server",
             span_name="hathor.server.request"}[30m]))) and (sum(increase(traces_span_metrics_duration_count{service_name="hathor-server",
             span_name="hathor.server.request"}[30m])) >= 10)
+            and (sum(increase(traces_span_metrics_duration_count{service_name="hathor-server",
+            span_name="hathor.server.request"}[30m])) - sum(increase(traces_span_metrics_duration_bucket{service_name="hathor-server",
+            span_name="hathor.server.request", le="2000"}[30m])) >= 5)
       - refId: C
         datasourceUid: __expr__
         relativeTimeRange:
