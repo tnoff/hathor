@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.30.1] - 2026-12-23
+
+### Changed
+
+- `hathor-server` no longer counts a client that hangs up part way through a download as an error. A podcast app that opens an episode and drops the connection is routine, and each one made the request span an error, which was enough to fire the server error-rate alert on 2026-12-23. The span now ends with `outcome` `client_closed` and an unset status, and the log line is INFO. A read from the object store that fails part way is still `aborted` and an error.
+
 ## [2.30.0] - 2026-12-22
 
 ### Changed
