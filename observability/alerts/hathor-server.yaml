@@ -38,6 +38,8 @@ spec:
       notificationSettings:
         receiver: Discord
       annotations:
+        __dashboardUid__: hathor-server
+        __panelId__: "1"
         summary: Hathor Server spans are failing
         description: 'Fewer than 99% of Hathor Server''s spans ended without error over the last 30m. Check the Error Spans and
           Warnings and errors panels on its dashboard, or in Tempo: {resource.service.name="hathor-server" && status=error}. A
@@ -93,6 +95,8 @@ spec:
       notificationSettings:
         receiver: Discord
       annotations:
+        __dashboardUid__: hathor-server
+        __panelId__: "5"
         summary: Hathor Server has emitted no spans
         description: 'No span from hathor-server reached the span metrics in the last 1h; it runs continuously. Either it is not
           running, or it runs and its telemetry is not arriving: check the pod''s logs, the collector and its dashboard. The span-success
@@ -148,6 +152,8 @@ spec:
       notificationSettings:
         receiver: Discord
       annotations:
+        __dashboardUid__: hathor-server
+        __panelId__: "7"
         summary: Hathor Server's object store reads are slow
         description: 'The p95 duration of Hathor Server''s reads from the object store (s3_client head_object and get_bytes spans)
           was over 2s for the last 30m (the collector''s duration buckets stop at 15s, so this is the slowest it can read). This
