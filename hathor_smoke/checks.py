@@ -27,6 +27,9 @@ DEFAULT_MAX_INDEX_AGE = 7200
 DEFAULT_TIMEOUT = 15
 DEFAULT_RETRIES = 3
 DEFAULT_BACKOFF = 2
+# Sent on every request: the collector tags the server spans (and ingress-nginx's) from a `tnoff-smoke/*` user agent as
+# traffic=smoke, which is how probes are told apart from phones in Tempo (requests' default agent is shared with bots)
+USER_AGENT = 'tnoff-smoke/hathor'
 # The server is a single replica that restarts on every deploy, so a request can meet a 502
 # from the ingress for a few seconds. Retry those, never a 404 or a 200 with the wrong body
 RETRY_STATUSES = (502, 503, 504)
@@ -65,6 +68,7 @@ class Smoke:
         self.timeout = timeout
         self.allow_empty = allow_empty
         self.session = requests.Session()
+        self.session.headers['User-Agent'] = USER_AGENT
         adapter = HTTPAdapter(max_retries=Retry(total=retries, backoff_factor=backoff_factor, status_forcelist=RETRY_STATUSES,
                                                 allowed_methods=('GET',)))
         self.session.mount('https://', adapter)
