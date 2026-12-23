@@ -30,6 +30,8 @@ spec:
       notificationSettings:
         receiver: Discord
       annotations:
+        __dashboardUid__: hathor-sync
+        __panelId__: "10"
         summary: Hathor Sync spans are failing
         description: 'Fewer than 99% of Hathor Sync''s spans ended without error over the last 30m. Check the Error Spans and
           Warnings and errors panels on its dashboard, or in Tempo: {resource.service.name="hathor-sync" && status=error}. A service
