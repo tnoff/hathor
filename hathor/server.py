@@ -78,6 +78,7 @@ NO_INDEX = {'X-Robots-Tag': 'noindex, nofollow'}
 HEALTH_PATH = '/_health'
 # Attribute names are OpenTelemetry's HTTP semantic conventions where it has one
 METHOD, ROUTE, STATUS, SIZE = 'http.request.method', 'http.route', 'http.response.status_code', 'http.response.body.size'
+USER_AGENT, MAX_AGENT = 'user_agent.original', 256
 # Seconds between the warnings about connections turned away, which could be as many as are attempted
 REJECTED_LOG_INTERVAL = 60
 
@@ -261,11 +262,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             # A traceparent from the ingress makes this span a child of the ingress's, so one trace has both
             with TRACER.start_as_current_span('hathor.server.request', context=extract(self.headers), kind=SpanKind.SERVER,
-                                              attributes={METHOD: self.command}) as span:
+                                              attributes={METHOD: self.command, **self.agent()}) as span:
                 yield span
         finally:
             LOGGER.info('%s %s %s %s bytes %.3fs', self.command, self.noted.get(ROUTE, 'unknown'), self.noted.get(STATUS, 0),
                         self.noted.get(SIZE, 0), time.monotonic() - started)
+
+    def agent(self) -> dict:
+        '''
+        The client's User-Agent as `user_agent.original`, for the span only (never a metric label or in the log line). The
+        collector tags a `tnoff-smoke/` agent traffic=smoke, which is how the probes are told from podcast apps
+        '''
+        agent = self.headers.get('User-Agent')
+        return {USER_AGENT: agent[:MAX_AGENT]} if agent else {}
 
     def respond(self, status: HTTPStatus, span, outcome: str, headers: dict | None = None):
         '''
