@@ -5,6 +5,12 @@ All notable changes to hathor will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.32.0] - 2026-12-23
+
+### Changed
+
+- `hathor-server` now records the client's `User-Agent` (cut to 256 characters) as `user_agent.original` on each `hathor.server.request` span. It is a span attribute only, not a metric label and not in the log line. The collector tags a `tnoff-smoke/` agent `traffic=smoke`, so the in-cluster smoke probes, which go to the Service and not through the ingress, can be told from podcast apps.
+
 ## [2.31.0] - 2026-12-23
 
 ### Changed
