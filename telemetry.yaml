@@ -342,6 +342,7 @@ spans:
       outcome:
         values:
         - aborted
+        - client_closed
         - method_not_allowed
         - not_found
         - ok
@@ -354,8 +355,9 @@ spans:
     description: One HTTP request to hathor-server, the podcast site, with the HTTP
       semantic convention attributes (http.route is which part of the site, not the
       path); outcome says how it ended (ok, not_found, method_not_allowed, range_not_satisfiable,
-      store_error, or aborted when a read failed after the headers went out). The
-      path is never recorded, since the token is in it. The health probe is not a
+      store_error, aborted when a read from the store failed after the headers went
+      out, or client_closed when the client hung up part way, which is not an error).
+      The path is never recorded, since the token is in it. The health probe is not a
       span
     kind: server
   hathor.storage.put:

@@ -370,7 +370,15 @@ class Handler(BaseHTTPRequestHandler):
                 if len(chunk) != read_to - (start + sent) + 1:
                     # The object was rewritten after the HEAD, so its size is no longer the one sent
                     raise ObjectStorageException(f'Read of {len(chunk)} bytes where {read_to - (start + sent) + 1} were expected')
-                self.wfile.write(chunk)
+                try:
+                    self.wfile.write(chunk)
+                except OSError as error:
+                    # The client went away (a podcast app opening a download and dropping it is routine), which is
+                    # not a fault of the server's: the span stays unset so the error-rate alert does not count it
+                    self.close_connection = True
+                    self.note(span, {'outcome': 'client_closed'})
+                    LOGGER.info('The client closed after %s of %s bytes of a %s: %s', sent, length, route.name, type(error).__name__)
+                    return
                 sent += len(chunk)
         except (ObjectStorageException, OSError) as error:
             # The status is sent already. Drop the connection so the client sees a short body, not a good one
