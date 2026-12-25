@@ -5,7 +5,9 @@ metadata:
 spec:
   # Set explicitly: an empty uid lets the operator adopt an existing folder with the same name.
   uid: hathor
-  title: Hathor
+  title: Hathor Podcasts
+  # The system folder (tnoff/docker-apps observability/systems/hathor/) holds the overview dashboard. It must exist first.
+  parentFolderUID: system-hathor
   instanceSelector:
     matchLabels:
       dashboards: grafana
