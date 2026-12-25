@@ -73,7 +73,7 @@ jobs:
     needs: probe
     if: failure()
     permissions: {}
-    uses: tnoff/github-workflows/.github/workflows/discord-notify.yml@adea087c43d56fd13d5b1abf2d5f2ba3e695784d  # discord-notify-v1.0.0
+    uses: tnoff/github-workflows/.github/workflows/discord-notify.yml@7b7ef2b1483b83795dd17a267d544a754fc0110e  # discord-notify-v1.1.0
     with:
       message: >-
         The public hathor probe failed. It runs from outside the cluster, so
