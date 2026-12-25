@@ -33,7 +33,7 @@ dependencies = [
     # (cryptography) is for S3_BACKEND=oci: Oracle's native Object Storage API, signed with the pod's
     # resource principal, so no rclone gateway sidecar is needed in front of the bucket. The `otel` extra
     # (opentelemetry-api, pinned to the same version as the SDK below) turns on the library's own spans.
-    "s3-client[oci,otel] @ https://github.com/tnoff/s3-client/archive/refs/tags/v0.6.0.tar.gz",
+    "s3-client[oci,otel] @ https://github.com/tnoff/s3-client/archive/refs/tags/v0.6.1.tar.gz",
     # [asyncio] is only for greenlet: opentelemetry-instrumentation-sqlalchemy wraps
     # sqlalchemy.ext.asyncio whether or not an async engine is ever made, and that import
     # fails without it. hathor itself is sync
@@ -47,8 +47,8 @@ test = [
     "pytest==9.2.0",
     "pytest-mock==3.17.0",
     "pytest-cov==7.1.0",
-    "tox==4.70.0",
-    "pylint==4.2.0",
+    "tox==4.71.1",
+    "pylint==4.2.1",
     "requests-mock==1.12.1",
     "bandit==1.9.4",
     # Fails the tests when the spans and logs they see differ from telemetry.yaml.
