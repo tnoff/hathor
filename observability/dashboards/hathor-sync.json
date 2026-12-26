@@ -30,7 +30,7 @@
       }
     ]
   },
-  "description": "The hourly hathor-sync CronJob (podcasts for the phone): sync run and step durations from span metrics, the runs themselves in Tempo, and its logs in Loki. Span metrics only exist for 30 minutes after each run, so the stat panels look back 2h. Alerts: Hathor Sync Span Success Rate Low here; Hathor Sync Stale, Running Long, Telemetry Missing and Kubernetes Job Failed live with the cluster alerts in tnoff/docker-apps (they read kube-state metrics). The time since the last successful sync is on the CronJob Freshness dashboard.",
+  "description": "The hourly hathor-sync CronJob (podcasts for the phone): sync run and step durations from span metrics, the runs themselves in Tempo, and its logs in Loki. Span metrics only exist for 30 minutes after each run, so the stat panels look back 2h. Alerts: Hathor Sync Span Success Rate Low here; Hathor Sync Stale, Running Long, Suspended and Telemetry Missing live in the Hathor system folder in tnoff/docker-apps (they read kube-state metrics), and Kubernetes Job Failed with the cluster alerts. The time since the last successful sync is on the Hathor system dashboard.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
