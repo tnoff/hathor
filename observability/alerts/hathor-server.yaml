@@ -37,6 +37,9 @@ spec:
       execErrState: KeepLast
       notificationSettings:
         receiver: Discord
+      labels:
+        system: hathor
+        component: hathor
       annotations:
         __dashboardUid__: hathor-server
         __panelId__: "1"
@@ -94,6 +97,9 @@ spec:
       execErrState: KeepLast
       notificationSettings:
         receiver: Discord
+      labels:
+        system: hathor
+        component: hathor
       annotations:
         __dashboardUid__: hathor-server
         __panelId__: "5"
@@ -151,6 +157,9 @@ spec:
       execErrState: KeepLast
       notificationSettings:
         receiver: Discord
+      labels:
+        system: hathor
+        component: hathor
       annotations:
         __dashboardUid__: hathor-server
         __panelId__: "7"
