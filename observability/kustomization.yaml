@@ -1,6 +1,6 @@
-# What Flux applies from this repo (see tnoff/docker-apps#2341). The Grafana Operator turns these resources into a
-# folder, two dashboards (the hourly sync and the podcast site) and two alert rule groups in the Grafana in the
-# monitoring namespace.
+# What Flux applies from this repo (see tnoff/docker-apps#2341). The Grafana Operator turns these resources into two
+# dashboards (the hourly sync and the podcast site) and two alert rule groups in the Grafana in the monitoring
+# namespace. They go in the Hathor system folder (uid system-hathor), which tnoff/docker-apps owns.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: monitoring
@@ -12,7 +12,6 @@ labels:
       tnoff.dev/service: hathor
     includeSelectors: false
 resources:
-  - folder.yaml
   - dashboard-sync.yaml
   - dashboard-server.yaml
   - alerts/hathor-sync.yaml
