@@ -4,7 +4,7 @@ metadata:
   name: hathor-sync
 spec:
   uid: hathor-sync
-  folderRef: hathor
+  folderRef: system-hathor
   instanceSelector:
     matchLabels:
       dashboards: grafana
