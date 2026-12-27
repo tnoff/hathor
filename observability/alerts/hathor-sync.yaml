@@ -1,12 +1,12 @@
-# The span alert of the hourly hathor-sync CronJob. The rest of its alerts read kube-state metrics (Hathor Sync Stale,
-# Hathor Sync Running Long, Hathor Sync Suspended, Hathor Smoke Stale) or combine them with spans (Hathor Telemetry
-# Missing), so they stay with the cluster alerts in tnoff/docker-apps; there is no spans-absent rule here for the same
-# reason, Hathor Telemetry Missing already is one and only fires while the sync is succeeding.
+# The alert rules of the hourly hathor-sync CronJob. hathor-sync-span-success fires when under 99% of the sync's spans ended
+# without error over 30 minutes. A run is hundreds of spans (database, S3 and HTTP calls), and a failed feed fetch or one bad
+# HEAD is a handful at most, so a run that trips this is failing for real. Span metrics expire 30 minutes after a run, so it can
+# only fire in the half hour after one.
 #
-# hathor-sync-span-success fires when under 99% of the sync's spans ended without error over 30 minutes. A run is
-# hundreds of spans (database, S3 and HTTP calls), and a failed feed fetch or one bad HEAD is a handful at most, so a
-# run that trips this is failing for real. Span metrics expire 30 minutes after a run, so it can only fire in the half
-# hour after one.
+# The other four read the CronJob's own freshness from kube-state (stale, running long, suspended), or combine that with spans
+# (telemetry missing). They moved here from the system folder in tnoff/docker-apps, where they were system-hathor-*; the
+# metrics are kube-state's, not this repo's, so telemetry.yaml does not declare them and the lint does not judge them. There is
+# no spans-absent rule: hathor-sync-telemetry-missing already is one, and only fires while the sync is succeeding.
 #
 # The uid is new on purpose (<repo>-<service>-<name>).
 apiVersion: grafana.integreatly.org/v1beta1
@@ -15,7 +15,7 @@ metadata:
   name: hathor-sync
 spec:
   name: hathor-sync
-  folderRef: hathor
+  folderRef: system-hathor
   interval: 1m
   instanceSelector:
     matchLabels:
@@ -81,3 +81,310 @@ spec:
               type: last
               params: []
             type: query
+    # The hourly hathor-sync CronJob (podcasts for the phone, docker-apps#712)
+    # has stopped succeeding. Kubernetes CronJob Last Success Stale (the cluster alert) only fires after 9d
+    # because it is sized for the weekly jobs, so an hourly sync could be silently
+    # dead for a week. 3h is three missed runs. It is also the only alert for failed
+    # hathor-sync runs: kube-job-failed excludes them, because one run can fail on a
+    # transient yt-dlp bot check that the next run gets past. It also covers what
+    # kube-job-failed cannot see: a Job pod stuck Pending (podAffinity to hathor-server) is not a
+    # failed Job until its deadline, and a deleted CronJob creates no Job at all.
+    # noDataState=Alerting, unlike the generic rule, because a missing series is
+    # exactly the "CronJob is gone" case here and the metric exists today.
+    # Suspended is excluded like the generic rule so maintenance does not page.
+    - uid: hathor-sync-stale
+      title: Hathor Sync Stale
+      condition: C
+      data:
+      - refId: A
+        queryType: ''
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: mimir
+        model:
+          datasource:
+            type: prometheus
+            uid: mimir
+          editorMode: code
+          expr: (time() - kube_cronjob_status_last_successful_time{namespace="hathor", cronjob="hathor-sync"}) unless on(namespace,
+            cronjob) (kube_cronjob_spec_suspend == 1)
+          instant: true
+          intervalMs: 2000
+          legendFormat: '{{namespace}}/{{cronjob}}'
+          maxDataPoints: 43200
+          range: false
+          refId: A
+      - refId: C
+        queryType: ''
+        relativeTimeRange:
+          from: 0
+          to: 0
+        datasourceUid: __expr__
+        model:
+          conditions:
+          - evaluator:
+              params:
+              - 10800
+              type: gt
+            operator:
+              type: and
+            query:
+              params:
+              - C
+            reducer:
+              params: []
+              type: last
+            type: query
+          datasource:
+            type: __expr__
+            uid: __expr__
+          expression: A
+          intervalMs: 1000
+          maxDataPoints: 43200
+          refId: C
+          type: threshold
+      noDataState: Alerting
+      execErrState: KeepLast
+      for: 10m
+      labels:
+        system: hathor
+        component: hathor
+      annotations:
+        __dashboardUid__: hathor-system
+        __panelId__: '4'
+        summary: hathor-sync has not succeeded in >3h
+        description: 'No successful sync in {{ humanizeDuration $value }} (hourly job). Check hathor-sync Jobs and pods: kubectl
+          -n hathor get jobs. Failed Jobs mean every run is failing (Loki {service_name="hathor-sync"} | detected_level="error");
+          Pending means hathor-server is down (podAffinity); or CronJob suspended/gone.'
+      isPaused: false
+      notificationSettings:
+        receiver: Discord
+    # Telemetry-based checks for the hourly hathor-sync (hathor 2.15.0 exports traces and logs
+    # over OTLP, tnoff/hathor#295). Dashboard: Hathor Sync (tnoff/hathor observability/).
+    #
+    # kube-job-stuck above fires at 1h active, but hathor-sync has a 55 minute
+    # activeDeadlineSeconds and is killed first, so for this Job it can never fire: that is
+    # exactly what the 2026-10-11 hang was (idle to the deadline, then only Failed). 35 minutes
+    # is above the longest run in the 3 days before this was written (26, a Pending pod) and
+    # 20 minutes ahead of the deadline. Normal is about a minute.
+    - uid: hathor-sync-running-long
+      title: Hathor Sync Running Long
+      condition: C
+      data:
+      - refId: A
+        queryType: ''
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: mimir
+        model:
+          datasource:
+            type: prometheus
+            uid: mimir
+          editorMode: code
+          expr: max((time() - kube_job_status_start_time{namespace="hathor", job_name=~"hathor-sync-.*"}) * on(namespace, job_name)
+            group_left() (kube_job_status_active{namespace="hathor", job_name=~"hathor-sync-.*"} > 0))
+          instant: true
+          intervalMs: 2000
+          legendFormat: '{{job_name}}'
+          maxDataPoints: 43200
+          range: false
+          refId: A
+      - refId: C
+        queryType: ''
+        relativeTimeRange:
+          from: 0
+          to: 0
+        datasourceUid: __expr__
+        model:
+          conditions:
+          - evaluator:
+              params:
+              - 2100
+              type: gt
+            operator:
+              type: and
+            query:
+              params:
+              - C
+            reducer:
+              params: []
+              type: last
+            type: query
+          datasource:
+            type: __expr__
+            uid: __expr__
+          expression: A
+          intervalMs: 1000
+          maxDataPoints: 43200
+          refId: C
+          type: threshold
+      noDataState: OK
+      execErrState: KeepLast
+      for: 5m
+      labels:
+        system: hathor
+        component: hathor
+      annotations:
+        __dashboardUid__: hathor-system
+        __panelId__: '4'
+        summary: A hathor-sync run has been active for >35m
+        description: 'A hathor-sync run has been active for {{ humanizeDuration $value }}. A normal run takes about a minute
+          and the longest in the 3 days before this alert was written took 26 minutes (a Pending pod counts: kube_job_status_active
+          includes it). At 55 minutes the Job is killed and Kubernetes Job Failed fires, so this is the early warning. Where
+          it is: Loki {service_name="hathor-sync"}, the last ''Syncing episodes of podcast N'' line (logs are sent every 5 seconds).
+          The run''s spans export when they end, so the open ones appear in Tempo only after the SIGTERM at the deadline; the
+          finished ones (HTTP calls, other podcasts) are there now. Pending is a scheduling problem: kubectl -n hathor describe
+          pod -l tier=sync, usually no CPU on hathor-server''s node (podAffinity).'
+      isPaused: false
+      notificationSettings:
+        receiver: Discord
+    # The post-deploy smoke Job (smoke/hathor) suspends hathor-sync while it runs its own sync, so
+    # the hourly run cannot share the single Mullvad key with it, and un-suspends on exit. A Job
+    # that is killed hard, or an unsuspend that fails, leaves the CronJob suspended, and
+    # hathor-sync-stale deliberately ignores suspended CronJobs, so nothing else would notice. A
+    # normal run holds the lock for about a minute; 30m is a stuck one. Nothing sets suspend
+    # in git, so this is always somebody's or something's leftover.
+    - uid: hathor-sync-suspended
+      title: Hathor Sync Suspended
+      condition: C
+      data:
+      - refId: A
+        queryType: ''
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: mimir
+        model:
+          datasource:
+            type: prometheus
+            uid: mimir
+          editorMode: code
+          expr: kube_cronjob_spec_suspend{namespace="hathor", cronjob="hathor-sync"}
+          instant: true
+          intervalMs: 2000
+          legendFormat: '{{namespace}}/{{cronjob}}'
+          maxDataPoints: 43200
+          range: false
+          refId: A
+      - refId: C
+        queryType: ''
+        relativeTimeRange:
+          from: 0
+          to: 0
+        datasourceUid: __expr__
+        model:
+          conditions:
+          - evaluator:
+              params:
+              - 0
+              type: gt
+            operator:
+              type: and
+            query:
+              params:
+              - C
+            reducer:
+              params: []
+              type: last
+            type: query
+          datasource:
+            type: __expr__
+            uid: __expr__
+          expression: A
+          intervalMs: 1000
+          maxDataPoints: 43200
+          refId: C
+          type: threshold
+      noDataState: OK
+      execErrState: KeepLast
+      for: 30m
+      labels:
+        system: hathor
+        component: hathor
+      annotations:
+        __dashboardUid__: hathor-system
+        __panelId__: '4'
+        summary: hathor-sync has been suspended for more than 30 minutes
+        description: 'The post-deploy smoke Job suspends hathor-sync while it syncs and should un-suspend it within a few minutes.
+          Check that no hathor-smoke-post-deploy pod is still running, then: kubectl -n hathor patch cronjob hathor-sync --type=merge
+          -p ''{"spec":{"suspend":false}}''. Until then the hourly sync is not running.'
+      isPaused: false
+      notificationSettings:
+        receiver: DiscordSmoke
+
+    # The sync works but the telemetry does not. traces_span_metrics_calls is built by the
+    # collector's spanmetrics connector, which forgets a series 30 minutes after its last span
+    # (metrics_expiration), so for an hourly job it exists for roughly half of every hour: look
+    # back 2h, not 1h, and only alert while the CronJob itself is succeeding so this does not
+    # repeat Hathor Sync Stale. absent_over_time is empty (no data, OK) while spans arrive.
+    - uid: hathor-sync-telemetry-missing
+      title: Hathor Telemetry Missing
+      condition: C
+      data:
+      - refId: A
+        queryType: ''
+        relativeTimeRange:
+          from: 600
+          to: 0
+        datasourceUid: mimir
+        model:
+          datasource:
+            type: prometheus
+            uid: mimir
+          editorMode: code
+          expr: absent_over_time(traces_span_metrics_calls{service_name="hathor-sync", span_name=~"hathor[.](cli[.]podcast[.]sync|podcast_sync)"}[2h])
+            and on() (time() - max(kube_cronjob_status_last_successful_time{namespace="hathor", cronjob="hathor-sync"}) < 7200)
+          instant: true
+          intervalMs: 2000
+          legendFormat: '{{job_name}}'
+          maxDataPoints: 43200
+          range: false
+          refId: A
+      - refId: C
+        queryType: ''
+        relativeTimeRange:
+          from: 0
+          to: 0
+        datasourceUid: __expr__
+        model:
+          conditions:
+          - evaluator:
+              params:
+              - 0
+              type: gt
+            operator:
+              type: and
+            query:
+              params:
+              - C
+            reducer:
+              params: []
+              type: last
+            type: query
+          datasource:
+            type: __expr__
+            uid: __expr__
+          expression: A
+          intervalMs: 1000
+          maxDataPoints: 43200
+          refId: C
+          type: threshold
+      noDataState: OK
+      execErrState: KeepLast
+      for: 10m
+      labels:
+        system: hathor
+        component: hathor
+      annotations:
+        summary: hathor-sync is succeeding but its traces have not reached Tempo for 2h
+        description: 'The sync succeeded within the last 2 hours but no hathor.cli.podcast.sync span (hathor.podcast_sync before
+          the rename) has been counted in that time, so the OTLP export is not arriving. Check: the pod has the otel.access:
+          enabled label (monitoring NetworkPolicy), OTEL_EXPORTER_OTLP_ENDPOINT is the collector''s HTTP port 4318 (hathor exports
+          OTLP/HTTP only; 4317 is gRPC), the image is hathor 2.15.0 or later, and the collector''s otelcol_receiver_* metrics.
+          The sync itself is unaffected (hathor never fails a run over telemetry), so Hathor Sync Stale and Kubernetes Job Failed
+          are what say the podcasts are not syncing. Span metrics expire 30 minutes after a run, so this looks back 2 hours.'
+      isPaused: false
+      notificationSettings:
+        receiver: Discord

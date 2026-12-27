@@ -23,7 +23,7 @@ metadata:
   name: hathor-server
 spec:
   name: hathor-server
-  folderRef: hathor
+  folderRef: system-hathor
   interval: 1m
   instanceSelector:
     matchLabels:
