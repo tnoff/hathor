@@ -1066,7 +1066,7 @@
       "description": "WARN and above from Hathor Server (Loki).",
       "datasource": {
         "type": "loki",
-        "uid": "P8E80F9AEF21F6940"
+        "uid": "loki"
       },
       "gridPos": {
         "x": 12,
@@ -1084,7 +1084,7 @@
           "refId": "A",
           "datasource": {
             "type": "loki",
-            "uid": "P8E80F9AEF21F6940"
+            "uid": "loki"
           },
           "queryType": "range",
           "expr": "{service_name=\"hathor-server\"} | severity_text=~\"WARN|ERROR|FATAL\""
