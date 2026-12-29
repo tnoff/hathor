@@ -48,6 +48,21 @@
           "color": {
             "mode": "thresholds"
           },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
           "mappings": [],
           "noValue": "no data",
           "thresholds": {
@@ -67,30 +82,29 @@
               }
             ]
           },
-          "unit": "s"
+          "unit": "s",
+          "min": 0
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 6,
         "w": 8,
         "x": 0,
         "y": 0
       },
       "id": 2,
       "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "textMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -99,15 +113,15 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "last_over_time(traces_span_metrics_duration_sum{service_name=\"hathor-sync\", span_name=\"hathor.cli.podcast.sync\"}[2h]) / last_over_time(traces_span_metrics_duration_count{service_name=\"hathor-sync\", span_name=\"hathor.cli.podcast.sync\"}[2h]) / 1000",
-          "instant": true,
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A"
+          "refId": "A",
+          "expr": "last_over_time(traces_span_metrics_duration_sum{service_name=\"hathor-sync\", span_name=\"hathor.cli.podcast.sync\"}[2h]) / last_over_time(traces_span_metrics_duration_count{service_name=\"hathor-sync\", span_name=\"hathor.cli.podcast.sync\"}[2h]) / 1000",
+          "range": true,
+          "instant": false
         }
       ],
       "title": "Last run duration",
-      "type": "stat"
+      "type": "timeseries"
     },
     {
       "datasource": {
@@ -118,7 +132,22 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "mappings": [],
           "noValue": "no data",
@@ -131,30 +160,29 @@
               }
             ]
           },
-          "unit": "none"
+          "unit": "none",
+          "min": 0
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 6,
         "w": 8,
         "x": 8,
         "y": 0
       },
       "id": 3,
       "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "textMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -163,15 +191,15 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sum(last_over_time(traces_span_metrics_calls{service_name=\"hathor-sync\", span_name=\"hathor.podcast.sync\"}[2h]))",
-          "instant": true,
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A"
+          "refId": "A",
+          "expr": "sum(last_over_time(traces_span_metrics_calls{service_name=\"hathor-sync\", span_name=\"hathor.podcast.sync\"}[2h]))",
+          "range": true,
+          "instant": false
         }
       ],
       "title": "Podcasts synced (last run)",
-      "type": "stat"
+      "type": "timeseries"
     },
     {
       "datasource": {
@@ -184,8 +212,23 @@
           "color": {
             "mode": "thresholds"
           },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
           "mappings": [],
-          "noValue": "0",
+          "noValue": "no data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -199,30 +242,29 @@
               }
             ]
           },
-          "unit": "none"
+          "unit": "none",
+          "min": 0
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 4,
+        "h": 6,
         "w": 8,
         "x": 16,
         "y": 0
       },
       "id": 4,
       "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "textMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -231,15 +273,15 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sum(last_over_time(traces_span_metrics_calls{service_name=\"hathor-sync\", span_name=\"hathor.podcast.sync\", status_code=\"STATUS_CODE_ERROR\"}[2h])) or vector(0)",
-          "instant": true,
           "legendFormat": "__auto",
-          "range": false,
-          "refId": "A"
+          "refId": "A",
+          "expr": "sum(last_over_time(traces_span_metrics_calls{service_name=\"hathor-sync\", span_name=\"hathor.podcast.sync\", status_code=\"STATUS_CODE_ERROR\"}[2h])) or vector(0)",
+          "range": true,
+          "instant": false
         }
       ],
       "title": "Failed podcast syncs (last 2h)",
-      "type": "stat"
+      "type": "timeseries"
     },
     {
       "datasource": {
@@ -284,7 +326,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 4
+        "y": 6
       },
       "id": 5,
       "options": {
@@ -324,10 +366,25 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "continuous-GrYlRd"
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "mappings": [],
-          "min": 0,
+          "noValue": "no data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -337,7 +394,8 @@
               }
             ]
           },
-          "unit": "s"
+          "unit": "s",
+          "min": 0
         },
         "overrides": []
       },
@@ -345,23 +403,19 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 4
+        "y": 6
       },
       "id": 6,
       "options": {
-        "displayMode": "gradient",
-        "minVizHeight": 10,
-        "minVizWidth": 0,
-        "namePlacement": "left",
-        "orientation": "horizontal",
-        "showUnfilled": true,
-        "valueMode": "color",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
         }
       },
       "targets": [
@@ -371,15 +425,15 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sort_desc(sum by (span_name) (last_over_time(traces_span_metrics_duration_sum{service_name=\"hathor-sync\"}[2h])) / 1000)",
-          "instant": true,
           "legendFormat": "{{span_name}}",
-          "range": false,
-          "refId": "A"
+          "refId": "A",
+          "expr": "sort_desc(sum by (span_name) (last_over_time(traces_span_metrics_duration_sum{service_name=\"hathor-sync\"}[2h])) / 1000)",
+          "range": true,
+          "instant": false
         }
       ],
       "title": "Time by step (last run)",
-      "type": "bargauge"
+      "type": "timeseries"
     },
     {
       "collapsed": false,
@@ -387,7 +441,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 14
       },
       "id": 7,
       "title": "Traces",
@@ -407,7 +461,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 15
       },
       "id": 8,
       "options": {
@@ -445,7 +499,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 20
+        "y": 22
       },
       "id": 9,
       "options": {
@@ -483,7 +537,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 20
+        "y": 22
       },
       "id": 10,
       "options": {
@@ -513,7 +567,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 29
       },
       "id": 11,
       "title": "Logs",
@@ -529,7 +583,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 28
+        "y": 30
       },
       "id": 12,
       "options": {
@@ -568,7 +622,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 38
       },
       "id": 13,
       "options": {

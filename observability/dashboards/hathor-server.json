@@ -36,28 +36,34 @@
   },
   "panels": [
     {
-      "type": "stat",
-      "title": "Request success rate",
-      "description": "Share of Hathor Server's requests that did not end in a 5xx over the selected range (SERVER spans). 4xx counts as a success: a visitor's wrong URL is not the site failing.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
       },
-      "gridPos": {
-        "x": 0,
-        "y": 0,
-        "w": 6,
-        "h": 6
-      },
+      "description": "Share of Hathor Server's requests that did not end in a 5xx over a rolling 30 minute window (SERVER spans). 4xx counts as a success: a visitor's wrong URL is not the site failing.",
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
           "color": {
             "mode": "thresholds"
           },
-          "min": 0,
-          "max": 1,
-          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0.9
+          },
+          "mappings": [],
+          "noValue": "no data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -74,22 +80,31 @@
                 "value": 0.99
               }
             ]
-          }
+          },
+          "unit": "percentunit",
+          "max": 1,
+          "decimals": 2
         },
         "overrides": []
       },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "id": 1,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -99,20 +114,57 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "success rate",
+          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\", http_status_code!~\"5..\"}[30m])) / sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\"}[30m]))",
           "range": true,
-          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\", http_status_code!~\"5..\"}[$__range])) / sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\"}[$__range]))",
-          "legendFormat": "success rate"
+          "instant": false
         }
       ],
-      "id": 1
+      "title": "Request success rate",
+      "type": "timeseries"
     },
     {
-      "type": "stat",
-      "title": "Requests",
-      "description": "Requests served over the selected range, smoke probes included.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
+      },
+      "description": "Requests served, per second, smoke probes included.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "noValue": "no data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
       },
       "gridPos": {
         "x": 6,
@@ -120,37 +172,18 @@
         "w": 6,
         "h": 6
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 2,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -160,20 +193,57 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "requests",
+          "expr": "sum(rate(traces_span_metrics_calls{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\"}[$__rate_interval]))",
           "range": true,
-          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\"}[$__range]))",
-          "legendFormat": "requests"
+          "instant": false
         }
       ],
-      "id": 2
+      "title": "Requests per second",
+      "type": "timeseries"
     },
     {
-      "type": "stat",
-      "title": "Spans in error",
-      "description": "Spans of any kind from Hathor Server that ended in error over the selected range.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
+      },
+      "description": "Spans of any kind from Hathor Server that ended in error in each interval of the graph.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "noValue": "no data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
       },
       "gridPos": {
         "x": 12,
@@ -181,37 +251,18 @@
         "w": 6,
         "h": 6
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 3,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -221,20 +272,57 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "errors",
+          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", status_code=\"STATUS_CODE_ERROR\"}[$__rate_interval])) or vector(0)",
           "range": true,
-          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"hathor-server\", status_code=\"STATUS_CODE_ERROR\"}[$__range])) or vector(0)",
-          "legendFormat": "errors"
+          "instant": false
         }
       ],
-      "id": 3
+      "title": "Spans in error",
+      "type": "timeseries"
     },
     {
-      "type": "stat",
-      "title": "Request duration p95",
-      "description": "p95 of the request duration over the selected range, in milliseconds. The duration buckets stop at 15 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
+      },
+      "description": "p95 of the request duration over a rolling 30 minute window, in milliseconds. The duration buckets stop at 15 s.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "noValue": "no data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
       },
       "gridPos": {
         "x": 18,
@@ -242,37 +330,18 @@
         "w": 6,
         "h": 6
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "color": {
-            "mode": "thresholds"
-          },
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 4,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -282,12 +351,14 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\"}[30m])))",
           "range": true,
-          "expr": "histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{service_name=\"hathor-server\", span_kind=\"SPAN_KIND_SERVER\"}[$__range])))",
-          "legendFormat": "p95"
+          "instant": false
         }
       ],
-      "id": 4
+      "title": "Request duration p95",
+      "type": "timeseries"
     },
     {
       "type": "timeseries",
@@ -518,28 +589,34 @@
       "id": 9
     },
     {
-      "type": "stat",
-      "title": "Edge success rate",
-      "description": "Share of requests ingress-nginx served for Hathor Server that did not end in a 5xx over the selected range. Unlike the request panels above, this includes requests that failed before reaching a pod (a 502 or 503 while the deployment rolls), which the app never sees. Public traffic only: in-cluster probes bypass the ingress.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
       },
-      "gridPos": {
-        "x": 0,
-        "y": 23,
-        "w": 6,
-        "h": 6
-      },
+      "description": "Share of requests ingress-nginx served for Hathor Server that did not end in a 5xx over a rolling 30 minute window. Unlike the request panels above, this includes requests that failed before reaching a pod (a 502 or 503 while the deployment rolls), which the app never sees. Public traffic only: in-cluster probes bypass the ingress.",
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
           "color": {
             "mode": "thresholds"
           },
-          "min": 0,
-          "max": 1,
-          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0.9
+          },
+          "mappings": [],
+          "noValue": "no data",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -556,22 +633,31 @@
                 "value": 0.99
               }
             ]
-          }
+          },
+          "unit": "percentunit",
+          "max": 1,
+          "decimals": 2
         },
         "overrides": []
       },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 6,
+        "h": 6
+      },
+      "id": 10,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -581,20 +667,57 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "success rate",
+          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\", http_status_code!~\"5..\"}[30m])) / sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\"}[30m]))",
           "range": true,
-          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\", http_status_code!~\"5..\"}[$__range])) / sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\"}[$__range]))",
-          "legendFormat": "success rate"
+          "instant": false
         }
       ],
-      "id": 10
+      "title": "Edge success rate",
+      "type": "timeseries"
     },
     {
-      "type": "stat",
-      "title": "Edge requests",
-      "description": "Requests ingress-nginx routed to Hathor Server over the selected range (span name `ingress hathor`, set by the collector from the request's host).",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
+      },
+      "description": "Requests ingress-nginx routed to Hathor Server, per second (span name `ingress hathor`, set by the collector from the request's host).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "noValue": "no data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
       },
       "gridPos": {
         "x": 6,
@@ -602,37 +725,18 @@
         "w": 6,
         "h": 6
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 11,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -642,20 +746,57 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "requests",
+          "expr": "sum(rate(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\"}[$__rate_interval]))",
           "range": true,
-          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\"}[$__range]))",
-          "legendFormat": "requests"
+          "instant": false
         }
       ],
-      "id": 11
+      "title": "Edge requests per second",
+      "type": "timeseries"
     },
     {
-      "type": "stat",
-      "title": "Edge 5xx",
-      "description": "Requests ingress-nginx answered with a 5xx for Hathor Server over the selected range: the app failing, or no healthy pod behind the Service.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
+      },
+      "description": "Requests ingress-nginx answered with a 5xx for Hathor Server in each interval of the graph: the app failing, or no healthy pod behind the Service.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "noValue": "no data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
       },
       "gridPos": {
         "x": 12,
@@ -663,37 +804,18 @@
         "w": 6,
         "h": 6
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "thresholds"
-          },
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 12,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -703,20 +825,57 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "5xx",
+          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\", http_status_code=~\"5..\"}[$__rate_interval])) or vector(0)",
           "range": true,
-          "expr": "sum(increase(traces_span_metrics_calls{service_name=\"ingress-nginx\", span_name=\"ingress hathor\", http_status_code=~\"5..\"}[$__range])) or vector(0)",
-          "legendFormat": "5xx"
+          "instant": false
         }
       ],
-      "id": 12
+      "title": "Edge 5xx",
+      "type": "timeseries"
     },
     {
-      "type": "stat",
-      "title": "Edge duration p95",
-      "description": "p95 of the request duration as ingress-nginx saw it, in milliseconds: the app's time plus the proxy hop. The duration buckets stop at 15 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
+      },
+      "description": "p95 of the request duration as ingress-nginx saw it, in milliseconds: the app's time plus the proxy hop. The duration buckets stop at 15 s.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanGaps": false,
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "mappings": [],
+          "noValue": "no data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
       },
       "gridPos": {
         "x": 18,
@@ -724,37 +883,18 @@
         "w": 6,
         "h": 6
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ms",
-          "color": {
-            "mode": "thresholds"
-          },
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
+      "id": 13,
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
         },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "auto",
-        "justifyMode": "auto"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -764,12 +904,14 @@
             "uid": "mimir"
           },
           "editorMode": "code",
+          "legendFormat": "p95",
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{service_name=\"ingress-nginx\", span_name=\"ingress hathor\"}[30m])))",
           "range": true,
-          "expr": "histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{service_name=\"ingress-nginx\", span_name=\"ingress hathor\"}[$__range])))",
-          "legendFormat": "p95"
+          "instant": false
         }
       ],
-      "id": 13
+      "title": "Edge duration p95",
+      "type": "timeseries"
     },
     {
       "type": "timeseries",
