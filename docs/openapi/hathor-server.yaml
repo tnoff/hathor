@@ -1,0 +1,172 @@
+openapi: 3.0.3
+info:
+  title: hathor-server
+  version: 1.0.0
+  description: |
+    The podcast site `hathor-server` serves: a link page, the episode library, the feeds and the
+    index, all read from the library bucket on each request (nothing is cached). Written by hand
+    from `hathor/server.py`; change them together.
+
+    **The token is the only authentication.** Every path but `/_health` is under `/{token}/`, and
+    any other path is a 404. The token is in every URL, so it is never logged or put on a span:
+    the server records the route name, not the path.
+
+    The server only reads. Any verb that would write (POST, PUT, DELETE, PATCH, OPTIONS, TRACE,
+    CONNECT) is a 405 with `Allow: GET, HEAD`.
+servers:
+  - url: https://tyler-north.com/hathor
+    description: Public, through ingress-nginx.
+  - url: http://hathor-server.hathor.svc.cluster.local:8080/hathor
+    description: In-cluster. Pods cannot use the public address, because the ingress needs the PROXY header the load balancer adds.
+paths:
+  /_health:
+    get:
+      summary: Liveness and readiness probe
+      description: Outside the token, and outside the server's own base path. It leaves no span, metric or log line.
+      security: []
+      servers:
+        - url: http://hathor-server.hathor.svc.cluster.local:8080
+      responses:
+        '200':
+          description: The server is up.
+          content:
+            text/plain:
+              schema: {type: string, example: "ok\n"}
+  /{token}/:
+    parameters: [{$ref: '#/components/parameters/token'}]
+    get:
+      summary: The link page
+      responses:
+        '200':
+          description: An HTML page that fetches `index.json` relative to itself.
+          headers:
+            Cache-Control: {schema: {type: string, example: no-store}}
+            X-Robots-Tag: {schema: {type: string, example: 'noindex, nofollow'}}
+          content:
+            text/html: {schema: {type: string}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Busy'}
+    head:
+      summary: The headers of the link page
+      responses:
+        '200': {description: 'Same headers as GET, no body.'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /{token}/index.json:
+    parameters: [{$ref: '#/components/parameters/token'}]
+    get:
+      summary: The episode index
+      description: Rewritten hourly by the sync job, and always read fresh from the bucket.
+      responses:
+        '200':
+          description: The index (`.hathor/index.json` in the library bucket).
+          headers:
+            Cache-Control: {schema: {type: string, example: no-store}}
+            X-Robots-Tag: {schema: {type: string, example: 'noindex, nofollow'}}
+          content:
+            application/json: {schema: {type: object}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/StoreError'}
+        '503': {$ref: '#/components/responses/Busy'}
+    head:
+      summary: The headers of the index
+      responses:
+        '200': {description: 'Same headers as GET, no body.'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /{token}/feeds/{name}:
+    parameters:
+      - {$ref: '#/components/parameters/token'}
+      - name: name
+        in: path
+        required: true
+        description: One file of `.hathor/feeds/`, with no slash in it. An RSS feed (`.xml`), the OPML (`.opml`) or a piece of artwork.
+        schema: {type: string}
+    get:
+      summary: An RSS feed, the OPML or feed artwork
+      description: The content type follows the extension (`application/rss+xml`, `text/x-opml`, `image/*`).
+      responses:
+        '200':
+          description: The file.
+          headers:
+            Cache-Control: {schema: {type: string, example: no-store}}
+            X-Robots-Tag: {schema: {type: string, example: 'noindex, nofollow'}}
+          content:
+            application/rss+xml: {schema: {type: string}}
+            text/x-opml: {schema: {type: string}}
+            image/*: {schema: {type: string, format: binary}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/StoreError'}
+        '503': {$ref: '#/components/responses/Busy'}
+    head:
+      summary: The headers of a feed file
+      responses:
+        '200': {description: 'Same headers as GET, no body.'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /{token}/files/{key}:
+    parameters:
+      - {$ref: '#/components/parameters/token'}
+      - name: key
+        in: path
+        required: true
+        description: >-
+          A key of the library, which may contain slashes. Nothing under `.hathor/` is served, and a key
+          that is empty, ends in a slash, starts with one or has a `.` or `..` segment names nothing (404).
+          There are no directory listings.
+        allowReserved: true
+        schema: {type: string}
+    get:
+      summary: An episode, or other file of the library
+      description: >-
+        Served as a run of ranged reads of the bucket, so a large file is never held in memory. Honours
+        `Range` (one range) and `If-Range` against `Last-Modified`; a client holding anything else gets the whole file.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema: {type: string, example: "bytes=0-1023"}
+        - name: If-Range
+          in: header
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: The whole file.
+          headers:
+            Accept-Ranges: {schema: {type: string, enum: [bytes]}}
+            Last-Modified: {schema: {type: string}}
+            X-Robots-Tag: {schema: {type: string}}
+          content:
+            '*/*': {schema: {type: string, format: binary}}
+        '206':
+          description: The requested range.
+          headers:
+            Content-Range: {schema: {type: string, example: "bytes 0-1023/5242880"}}
+            Accept-Ranges: {schema: {type: string, enum: [bytes]}}
+          content:
+            '*/*': {schema: {type: string, format: binary}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '416':
+          description: The range starts past the end of the file.
+          headers:
+            Content-Range: {schema: {type: string, example: "bytes */5242880"}}
+        '502': {$ref: '#/components/responses/StoreError'}
+        '503': {$ref: '#/components/responses/Busy'}
+    head:
+      summary: The headers of a file
+      responses:
+        '200': {description: 'Same headers as GET, no body.'}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  parameters:
+    token:
+      name: token
+      in: path
+      required: true
+      description: The shared secret that authenticates the request. Anything else is a 404.
+      schema: {type: string}
+  responses:
+    NotFound:
+      description: A wrong token, an unknown path, something under `.hathor/`, or an object that does not exist.
+    StoreError:
+      description: The object store could not be asked, or refused. If it fails part way through a body, the connection is dropped so the client sees a short body.
+    Busy:
+      description: The server is already serving its maximum number of connections.

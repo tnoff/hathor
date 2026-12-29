@@ -28,3 +28,21 @@ spec:
     - component:default/dappertable
     - component:default/github-workflows
     - component:default/otel-contract
+---
+# Written by hand from the code, not generated, because the server is small and stable;
+# docs/openapi/hathor-server.yaml and the code it describes change together.
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: hathor-http
+  description: >-
+    The podcast site hathor-server serves: a link page, the episode library, the feeds, the OPML
+    and index.json, all read from the library bucket on each request. The token in the path is
+    the only authentication. Read-only: GET and HEAD, with range requests on files.
+spec:
+  type: openapi
+  owner: group:default/admin
+  lifecycle: production
+  system: hathor
+  definition:
+    $text: ./docs/openapi/hathor-server.yaml
