@@ -576,7 +576,7 @@
     {
       "datasource": {
         "type": "loki",
-        "uid": "P8E80F9AEF21F6940"
+        "uid": "loki"
       },
       "description": "WARN and above from hathor, over OTLP. A line carries the trace_id of the span it was logged in (open the line's details). The page ceiling warning for one YouTube channel appears every run.",
       "gridPos": {
@@ -601,7 +601,7 @@
         {
           "datasource": {
             "type": "loki",
-            "uid": "P8E80F9AEF21F6940"
+            "uid": "loki"
           },
           "editorMode": "code",
           "expr": "{service_name=\"hathor-sync\"} | severity_text=~\"WARN|ERROR|FATAL\"",
@@ -615,7 +615,7 @@
     {
       "datasource": {
         "type": "loki",
-        "uid": "P8E80F9AEF21F6940"
+        "uid": "loki"
       },
       "description": "Everything hathor logs during the sync, newest first: which podcast it is in, and what it found.",
       "gridPos": {
@@ -640,7 +640,7 @@
         {
           "datasource": {
             "type": "loki",
-            "uid": "P8E80F9AEF21F6940"
+            "uid": "loki"
           },
           "editorMode": "code",
           "expr": "{service_name=\"hathor-sync\"} | scope_name=\"hathor\"",
