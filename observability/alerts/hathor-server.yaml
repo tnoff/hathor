@@ -39,7 +39,7 @@ spec:
         receiver: Discord
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-server
         __panelId__: "1"
@@ -99,7 +99,7 @@ spec:
         receiver: Discord
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-server
         __panelId__: "5"
@@ -159,7 +159,7 @@ spec:
         receiver: Discord
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-server
         __panelId__: "7"

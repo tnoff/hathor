@@ -31,7 +31,7 @@ spec:
         receiver: Discord
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-sync
         __panelId__: "10"
@@ -149,7 +149,7 @@ spec:
       for: 10m
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-system
         __panelId__: '4'
@@ -225,7 +225,7 @@ spec:
       for: 5m
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-system
         __panelId__: '4'
@@ -302,7 +302,7 @@ spec:
       for: 30m
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         __dashboardUid__: hathor-system
         __panelId__: '4'
@@ -376,7 +376,7 @@ spec:
       for: 10m
       labels:
         system: hathor
-        component: hathor
+        component: hathor-podcasts
       annotations:
         summary: hathor-sync is succeeding but its traces have not reached Tempo for 2h
         description: 'The sync succeeded within the last 2 hours but no hathor.cli.podcast.sync span (hathor.podcast_sync before
