@@ -10,3 +10,7 @@ span_metrics:
 # under tyler-north.com/hathor. Declared here so the lint checks the name instead of skipping it.
 external_spans:
   ingress-nginx: ["ingress hathor"]
+# Checks this folder's rules and manifest against catalog-info.yaml: a rule's component must be a Component that runs,
+# in the system the rule is labelled with and the system's folder (tnoff/docker-apps#2839). Findings are warnings.
+catalog:
+  enabled: true
