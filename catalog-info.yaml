@@ -21,7 +21,7 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 spec:
   type: library
-  system: shared-libraries
+  system: hathor
   owner: group:default/admin
   lifecycle: production
   dependsOn:
