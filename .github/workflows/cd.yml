@@ -174,7 +174,7 @@ jobs:
   trigger-bump:
     name: Trigger docker-apps bump
     needs: push-image
-    uses: tnoff/github-workflows/.github/workflows/trigger-bump-dispatch.yml@9db1100b7ef5d23894d185defefec95d3d12bbda  # trigger-bump-dispatch-v1.1.1
+    uses: tnoff/github-workflows/.github/workflows/trigger-bump-dispatch.yml@668f20e3a38b00dca6c4b9920ffbff822c6d3dac  # trigger-bump-dispatch-v1.2.0
     with:
       bump_source: hathor
       image: ${{ needs.push-image.outputs.image }}
