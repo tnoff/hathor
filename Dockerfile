@@ -5,7 +5,10 @@ FROM python:3.15-slim
 # bestvideo+bestaudio -- and yt-dlp aborts the download outright rather than
 # degrading when it has nothing to merge them with:
 #   ERROR: You have requested merging of multiple formats but ffmpeg is not installed
+# `upgrade` pulls Debian security fixes published since the base tag was built (Renovate's
+# digest pin rebuilds on a base refresh; this covers a tag that lags the repos).
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
